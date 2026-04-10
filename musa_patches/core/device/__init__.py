@@ -1,0 +1,1 @@
+from . import npu_compatible_device

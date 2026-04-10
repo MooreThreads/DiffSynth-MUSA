@@ -1,26 +1,430 @@
-# DiffSyynth-Studio MUSA Patch
-## Installation
+# DiffSynth-Studio MUSA Patch 使用文档
 
-DiffSynth-Studio-musa-patch is a patch for DiffSynth-Studio accelerating on Moore Threads graphics cards.Some environmental dependencies are needed:
+DiffSynth-Studio MUSA Patch User Documentation
+
+---
+
+## 目录 / Table of Contents
+
+1. [项目简介 / Introduction](#1-项目简介--introduction)
+2. [功能特性 / Features](#2-功能特性--features)
+3. [系统要求 / System Requirements](#3-系统要求--system-requirements)
+4. [安装指南 / Installation Guide](#4-安装指南--installation-guide)
+5. [核心架构 / Core Architecture](#5-核心架构--core-architecture)
+6. [推理使用 / Inference Usage](#6-推理使用--inference-usage)
+7. [训练使用 / Training Usage](#7-训练使用--training-usage)
+
+---
+
+## 1. 项目简介 / Introduction
+
+**中文**
+
+DiffSynth-Studio MUSA Patch 是为 DiffSynth-Studio 扩散模型引擎开发的摩尔线程（Moore Threads）GPU 适配补丁。它使 DiffSynth-Studio 能够在摩尔线程 MUSA 架构的 GPU 上高效运行视频生成和训练任务，同时保持与 NVIDIA CUDA 环境的完全兼容。
+
+该补丁采用**双后端自适应**设计：导入时自动检测当前 GPU 类型（MUSA 或 CUDA），并透明切换底层设备调用，用户代码无需任何修改即可在两种硬件上运行。
+
+**English**
+
+DiffSynth-Studio MUSA Patch is a Moore Threads GPU adaptation patch for the DiffSynth-Studio diffusion model engine. It enables DiffSynth-Studio to efficiently run video generation and training tasks on Moore Threads MUSA-architecture GPUs while maintaining full compatibility with NVIDIA CUDA environments.
+
+The patch uses a **dual-backend adaptive** design: it automatically detects the current GPU type (MUSA or CUDA) at import time and transparently switches underlying device calls. User code runs unmodified on both hardware platforms.
+
+---
+
+## 2. 功能特性 / Features
+
+| 功能 | 中文说明 | English Description |
+|------|----------|---------------------|
+| CUDA-MUDA 透明转换 | 将 `torch.cuda.*` 调用自动映射为 `torch.musa.*`，无需修改业务代码 | Transparently maps `torch.cuda.*` to `torch.musa.*` calls |
+| 设备自动检测 | 运行时自动识别 MUSA 或 CUDA 环境，选择对应后端 | Runtime auto-detection of MUSA/CUDA backend |
+| Disk Offload 兼容 | 修复 safetensors 在非 CUDA 设备上的加载问题 | Fixes safetensors loading on non-CUDA devices |
+| FSDP2 分布式训练 | 支持 FSDP2 全分片数据并行，含 text_encoder 和 image_encoder 分片 | FSDP2 full-shard data parallel with text/image encoder sharding |
+| FusedAdamW 优化器 | 在 MUSA 上使用融合 AdamW 优化器提升训练速度 | Uses FusedAdamW optimizer on MUSA for faster training |
+| 梯度检查点控制 | 可配置 DiT Block 的梯度检查点层数，精确控制显存占用 | Configurable gradient checkpointing layers for precise VRAM control |
+| 批量训练 | 支持多样本批量训练（batch_size > 1），提供自定义 collate 函数 | Multi-sample batch training with custom collate function |
+| Profiling 工具 | 内置 PyTorch Profiler 封装，支持 MUSA/CUDA 双后端性能分析 | Built-in PyTorch Profiler wrapper for both MUSA/CUDA backends |
+| 训练路径修复 | 修复本地路径 + glob 模式的模型加载问题 | Fixes local path + glob pattern model loading |
+
+---
+
+## 3. 系统要求 / System Requirements
+
+### MUSA 环境 / MUSA Environment
+
+| 依赖 | 版本 | 说明 |
+|------|------|------|
+| MUSA DDK (Driver) | 4.3.5-server | 摩尔线程 GPU 驱动 |
+| MUSA Toolkit | 4.3.3 | 含 mcc、mublas、mufft、murand、musolver 等库 |
+| mccl | compatible with torch_musa | 摩尔线程集合通信库 |
+| Python | 3.10 | / |
+| PyTorch | 2.7.1 | commit: `e2d141dbde55c2a4370fac5165b0561b6af4798b` |
+| torch_musa | 2.7.1 | commit: `9f1bb312567dde50f75fb2c86c74d40ad794a08e` |
+| DiffSynth-Studio | 2.0.5 | commit: `c5aaa1da418f17b74c42da6cc973af73dab94e7f` |
+| uv | latest | Python 包管理器 |
+
+**中文** — 已验证的 MUSA 驱动及工具链版本：
+
+| 组件 | 版本 |
+|------|------|
+| MUSA Driver (DDK) | 4.3.5-server |
+| musa_toolkits | 4.3.3 |
+| mcc (MUSA C Compiler) | 4.3.3 |
+| mublas / mublasLt (BLAS) | 1.10.3 |
+| mufft (FFT) | 1.10.3 |
+| murand (Random) | 1.1.3 |
+| musolver (Solver) | 1.4.3 |
+| musparse (Sparse) | 1.5.3 |
+| muPP (Image Processing) | 1.11.3 |
+| MUPTI (Profiling) | 1.0.3 |
+| mtjpeg (JPEG) | 1.0.2 |
+| musa_runtime | 4.3.3 |
+
+**English** — Verified MUSA driver and toolkit versions: see table above.
+
+### 查看版本信息 / Check Version Info
+
+**中文**
+
+在宿主机上查看 DDK 驱动版本：
 
 ```bash
-# torch_musa
+dpkg -s musa
+```
+
+在容器内查看 MUSA 工具链版本：
+
+```bash
+cat /usr/local/musa/version.json
+```
+
+**English**
+
+Check DDK driver version on the host machine:
+
+```bash
+dpkg -s musa
+```
+
+Check MUSA toolkit version inside the container:
+
+```bash
+cat /usr/local/musa/version.json
+```
+
+### CUDA 环境 / CUDA Environment
+
+| 依赖 | 版本要求 | 说明 |
+|------|----------|------|
+| Python | >= 3.10 | / |
+| PyTorch | >= 2.5 | CUDA 版本 |
+| DiffSynth-Studio | latest (main branch) | 基础框架 |
+
+---
+
+## 4. 安装指南 / Installation Guide
+
+### Base Docker Image
+
+```text
+<CI_IMAGE>
+```
+
+**中文** — 推荐使用以上基础镜像，已包含 MUSA DDK 4.3.5、torch_musa 2.7.1 及相关依赖，无需从零构建 torch_musa。
+
+**English** — The base image above includes MUSA DDK 4.3.5, torch_musa 2.7.1 and related dependencies pre-installed. No need to build torch_musa from scratch.
+
+### 4.1 完整安装（MUSA 环境）/ Full Installation (MUSA)
+
+```bash
+# ========== 第一步：若是 MUSA 环境，且没有安装 torch_musa 请构建 torch_musa ==========
+# Step 1: If using MUSA and torch_musa is not installed, build it first
 git clone <TORCH_MUSA_REPO_URL>
 cd torch_musa
-bash build.sh # main branch is fine now
+bash build.sh    # 使用 main 分支 / Use main branch
+cd ..
 
-# clone DiffSynth-Studio
-git clone https://github.com/modelscope/DiffSynth-Studio
-git checkout -b dev/musa
-
-# clone DiffSynth-Studio-musa-patch
+# ========== 第二步：克隆并安装 DiffSynth-Studio ==========
+# Step 2: Clone and install DiffSynth-Studio
+git clone https://github.com/modelscope/DiffSynth-Studio.git
 cd DiffSynth-Studio
-git clone https://<REPOSITORY_URL> DiffSynth-Studio-musa-patch
+# 请按照官方原版 DiffSynth-Studio 的安装指南安装。
+# 若是 MUSA 环境，请绕过 torch 和 nvidia 相关依赖的包。
+# Please follow the official DiffSynth-Studio installation guide.
+# On MUSA, skip torch and NVIDIA-related dependencies.
 
+# ========== 第三步：克隆 MUSA Patch / Step 3: Clone MUSA Patch ==========
+git clone <REPOSITORY_URL> ========== 第四步：创建虚拟环境 / Step 4: Create Virtual Environment ==========
+cd DiffSynth-Studio-musa-patch
 uv venv --python 3.10 --system-site-packages
 source .venv/bin/activate
+
+# ========== 第五步：安装依赖 / Step 5: Install Dependencies ==========
 uv pip install --no-deps -r requirements.txt
 cd ..
+# 先安装 patch 包，再安装 diffsynth / Install patch first, then diffsynth
 uv pip install -e DiffSynth-Studio-musa-patch --no-deps
-uv  pip install -e . --no-deps
+uv pip install -e . --no-deps
 ```
+
+### 4.2 CUDA 环境安装 / CUDA Installation
+
+在 CUDA 环境下，patch 包同样适用（自动检测后端）。安装流程相同，跳过 `torch_musa` 构建步骤即可。
+
+```bash
+git clone https://github.com/modelscope/DiffSynth-Studio.git
+cd DiffSynth-Studio
+git clone https://github.com/your-org/DiffSynth-Studio-musa-patch.git
+
+cd DiffSynth-Studio-musa-patch
+uv venv --python 3.10 --system-site-packages
+source .venv/bin/activate
+cd ..
+uv pip install -e DiffSynth-Studio-musa-patch --no-deps
+uv pip install -e . --no-deps
+```
+
+### 4.3 验证安装 / Verify Installation
+
+```python
+import musa_patches
+
+# 检测当前后端 / Check current backend
+if musa_patches.IS_MUSA:
+    print("Running on Moore Threads MUSA backend")
+else:
+    print("Running on NVIDIA CUDA backend")
+```
+
+---
+
+## 5. 核心架构 / Core Architecture
+
+**中文**
+
+补丁通过 Python 模块导入自动生效。只需在代码顶部添加两行即可完成所有适配：
+
+```python
+import sys
+sys.path.insert(0, "DiffSynth-Studio-musa-patch")
+import musa_patches   # 导入即生效
+```
+
+`musa_patches/__init__.py` 执行以下操作：
+1. `py_patch()` — 为 Python < 3.9 添加 `math.lcm` 兼容
+2. `patch_before_import_diffsynth()` — 在 diffsynth 导入前修补其模块
+3. 各子模块的 `apply_*()` 函数自动在导入时运行
+
+**English**
+
+Patches are applied automatically via Python module imports. Just add two lines at the top of your code:
+
+```python
+import sys
+sys.path.insert(0, "DiffSynth-Studio-musa-patch")
+import musa_patches   # Patches applied on import
+```
+
+`musa_patches/__init__.py` performs:
+1. `py_patch()` — Adds `math.lcm` compatibility for Python < 3.9
+2. `patch_before_import_diffsynth()` — Patches diffsynth modules before they're imported
+3. Each submodule's `apply_*()` function runs automatically on import
+
+---
+
+## 6. 推理使用 / Inference Usage
+
+**中文**
+
+以下示例展示如何使用 Wan2.1-T2V-1.3B 模型生成视频。代码自动检测 GPU 后端，在 MUSA 和 CUDA 上均可运行。
+
+**English**
+
+The following example demonstrates video generation with Wan2.1-T2V-1.3B. The code auto-detects the GPU backend and works on both MUSA and CUDA.
+
+```python
+import torch
+import sys
+sys.path.insert(0, "DiffSynth-Studio-musa-patch")
+
+import musa_patches
+
+from diffsynth.utils.data import save_video
+from diffsynth.pipelines.wan_video import WanVideoPipeline, ModelConfig
+
+# 自动检测设备类型 / Auto-detect device type
+if musa_patches.IS_MUSA:
+    target_device = "musa:0"
+    total_vram = torch.musa.mem_get_info("musa")[1] / (1024 ** 3)
+else:
+    target_device = "cuda:0"
+    total_vram = torch.cuda.mem_get_info("cuda")[1] / (1024 ** 3)
+
+# VRAM 配置（磁盘卸载）/ VRAM config (disk offload)
+vram_config = {
+    "offload_dtype": "disk",
+    "offload_device": "disk",
+    "onload_dtype": torch.bfloat16,
+    "onload_device": "cpu",
+    "preparing_dtype": torch.bfloat16,
+    "preparing_device": target_device,
+    "computation_dtype": torch.bfloat16,
+    "computation_device": target_device,
+}
+
+model_base_path = "/path/to/models/Wan2.1-T2V-1.3B"
+
+pipe = WanVideoPipeline.from_pretrained(
+    torch_dtype=torch.bfloat16,
+    device=target_device,
+    model_configs=[
+        ModelConfig(model_id=model_base_path,
+                    origin_file_pattern="diffusion_pytorch_model*.safetensors",
+                    skip_download=True, **vram_config),
+        ModelConfig(model_id=model_base_path,
+                    origin_file_pattern="models_t5_umt5-xxl-enc-bf16.pth",
+                    skip_download=True, **vram_config),
+        ModelConfig(model_id=model_base_path,
+                    origin_file_pattern="Wan2.1_VAE.pth",
+                    skip_download=True, **vram_config),
+    ],
+    tokenizer_config=ModelConfig(model_id=model_base_path,
+                                  origin_file_pattern="google/umt5-xxl/",
+                                  skip_download=True),
+    redirect_common_files=False,
+    vram_limit=total_vram - 2,
+)
+
+# 生成视频 / Generate video
+video = pipe(
+    prompt="A cute puppy running on a green lawn, documentary style.",
+    negative_prompt="static, blurry, low quality",
+    seed=0,
+    tiled=True,
+)
+save_video(video, "output.mp4", fps=15, quality=5)
+```
+
+---
+
+## 7. 训练使用 / Training Usage
+
+### 7.1 环境准备 / Environment Setup
+
+**中文**
+
+训练前使用 `setup_env.sh` 自动配置 GPU 环境：
+
+**English**
+
+Before training, use `setup_env.sh` to auto-configure the GPU environment:
+
+```bash
+# 自动检测并配置 8 GPU 环境 / Auto-detect and configure 8 GPU environment
+source examples/wanvideo/model_training/full/setup_env.sh 8
+
+# 脚本会自动设置 / The script auto-configures:
+# - MUSA: MUSA_VISIBLE_DEVICES, MCCL_*, TORCH_MUSA_FSDP2_*
+# - CUDA: CUDA_VISIBLE_DEVICES, NCCL_*, PYTORCH_CUDA_ALLOC_CONF
+```
+
+### 7.2 准备数据集 / Prepare Dataset
+
+**中文**
+
+训练数据集使用 CSV 或 JSON 格式的元数据文件：
+
+**English**
+
+Training datasets use CSV or JSON format metadata files:
+
+```csv
+video,prompt
+videos/clip1.mp4,"A sunset over a small town"
+videos/clip2.mp4,"Waves crashing on the shore"
+```
+
+对于 I2V 训练，添加 `input_image` 列 / For I2V training, add an `input_image` column:
+```csv
+video,prompt,input_image
+videos/clip1.mp4,"A puppy running","images/frame1.jpg"
+```
+
+### 7.3 启动训练 / Launch Training
+
+#### 单机 8 卡训练（T2V）/ Single-node 8-GPU Training (T2V)
+
+```bash
+# Wan2.1-T2V-1.3B 全参数训练 / Full-parameter training
+bash examples/wanvideo/model_training/full/Wan2.1-T2V-1.3B.sh
+```
+
+训练脚本的核心参数说明 / Key training script parameters:
+
+| 参数 | 默认值 | 说明 / Description |
+|------|--------|-------------------|
+| `--dataset_base_path` | — | 数据集根目录 / Dataset root directory |
+| `--dataset_metadata_path` | — | 元数据文件路径 / Metadata file path |
+| `--height` | 480 | 视频高度 / Video height |
+| `--width` | 832 | 视频宽度 / Video width |
+| `--num_frames` | 81 | 帧数 / Number of frames |
+| `--model_id_with_origin_paths` | — | 模型路径:文件模式 / Model path:file pattern |
+| `--learning_rate` | 1e-5 | 学习率 / Learning rate |
+| `--num_epochs` | 30 | 训练轮数 / Number of epochs |
+| `--trainable_models` | dit | 可训练模型 / Trainable models |
+| `--batch_size` | 1 | 每 GPU 批量大小 / Per-GPU batch size |
+| `--recompute_num_layers` | None | 梯度检查点层数 / Gradient checkpoint layers |
+| `--gradient_accumulation_steps` | 4 | 梯度累积步数 / Gradient accumulation steps |
+| `--initialize_model_on_cpu` | False | 在 CPU 上初始化 / Initialize on CPU |
+| `--max_timestep_boundary` | 1.0 | 最大时间步边界 / Max timestep boundary |
+| `--min_timestep_boundary` | 0.0 | 最小时间步边界 / Min timestep boundary |
+
+#### I2V 训练 / I2V Training
+
+```bash
+# I2V 训练需要添加 extra_inputs 参数 / I2V training requires extra_inputs parameter
+bash examples/wanvideo/model_training/full/Wan2.1-I2V-14B-480P.sh
+```
+
+#### Wan2.2 双阶段训练 / Wan2.2 Two-stage Training
+
+**中文**
+
+Wan2.2-A14B 模型需要分两个阶段训练：先训练高噪声模型（timestep 0.417~1.0），再训练低噪声模型（timestep 0~0.417）：
+
+**English**
+
+Wan2.2-A14B requires two-stage training: first train the high-noise model (timestep 0.417~1.0), then the low-noise model (timestep 0~0.417):
+
+```bash
+# 脚本内包含两个连续的 accelerate launch 命令
+# Script contains two consecutive accelerate launch commands
+bash examples/wanvideo/model_training/full/Wan2.2-T2V-A14B.sh
+```
+
+### 7.4 自定义训练脚本 / Custom Training Script
+
+```bash
+source examples/wanvideo/model_training/full/setup_env.sh 8
+source DiffSynth-Studio-musa-patch/.venv/bin/activate
+
+accelerate launch \
+  --config_file "$ACCELERATE_CONFIG" \
+  --num_processes 8 \
+  --mixed_precision bf16 \
+  DiffSynth-Studio-musa-patch/examples/wanvideo/model_training/train.py \
+  --dataset_base_path /path/to/dataset \
+  --dataset_metadata_path /path/to/metadata.csv \
+  --height 480 --width 832 --num_frames 81 \
+  --model_id_with_origin_paths "/path/to/model:diffusion_pytorch_model*.safetensors,/path/to/model:models_t5_umt5-xxl-enc-bf16.pth,/path/to/model:Wan2.1_VAE.pth" \
+  --learning_rate 1e-5 --num_epochs 30 \
+  --trainable_models dit --save_steps 100 \
+  --initialize_model_on_cpu \
+  --recompute_num_layers 40
+```
+
+---
+
+## 许可证 / License
+
+本项目遵循 DiffSynth-Studio 的原始许可证。/ This project follows DiffSynth-Studio's original license.

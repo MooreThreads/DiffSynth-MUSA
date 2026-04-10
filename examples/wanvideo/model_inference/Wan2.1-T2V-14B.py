@@ -1,0 +1,60 @@
+import torch
+from PIL import Image
+import os
+import sys
+sys.path.insert(0, "DiffSynth-Studio-musa-patch")
+
+import musa_patches
+
+from diffsynth.utils.data import save_video, VideoData
+from diffsynth.pipelines.wan_video import WanVideoPipeline, ModelConfig
+
+# Auto-detect device type (MUSA or CUDA)
+if musa_patches.IS_MUSA:
+    target_device = "musa:0"
+    try:
+        total_vram = torch.musa.mem_get_info("musa")[1] / (1024 ** 3)
+    except Exception:
+        total_vram = 32
+else:
+    target_device = "cuda:0"
+    try:
+        total_vram = torch.cuda.mem_get_info("cuda")[1] / (1024 ** 3)
+    except Exception:
+        total_vram = 32
+    
+# VRAM config for large model with disk offload
+vram_config = {
+    "offload_dtype": "disk",  # Offload to disk
+    "offload_device": "disk",
+    "onload_dtype": torch.bfloat16,
+    "onload_device": "cpu",
+    "preparing_dtype": torch.bfloat16,
+    "preparing_device": target_device,  # Use musa for MUSA
+    "computation_dtype": torch.bfloat16,
+    "computation_device": target_device,  # Use musa for MUSA
+}
+
+model_base_path = "/path/to/models/Wan2.1-T2V-14B"
+
+pipe = WanVideoPipeline.from_pretrained(
+    torch_dtype=torch.bfloat16,
+    device=target_device,
+    model_configs=[
+        ModelConfig(model_id=model_base_path, origin_file_pattern="diffusion_pytorch_model*.safetensors", skip_download=True, **vram_config),
+        ModelConfig(model_id=model_base_path, origin_file_pattern="models_t5_umt5-xxl-enc-bf16.pth", skip_download=True, **vram_config),
+        ModelConfig(model_id=model_base_path, origin_file_pattern="Wan2.1_VAE.pth", skip_download=True, **vram_config),
+    ],
+    tokenizer_config=ModelConfig(model_id=model_base_path, origin_file_pattern="google/umt5-xxl/", skip_download=True),
+    redirect_common_files=False,
+    vram_limit=total_vram - 2,  
+)
+
+# Text-to-video
+video = pipe(
+    prompt="一名宇航员身穿太空服，面朝镜头骑着一匹机械马在火星表面驰骋。红色的荒凉地表延伸至远方，点缀着巨大的陨石坑和奇特的岩石结构。机械马的步伐稳健，扬起微弱的尘埃，展现出未来科技与原始探索的完美结合。宇航员手持操控装置，目光坚定，仿佛正在开辟人类的新疆域。背景是深邃的宇宙和蔚蓝的地球，画面既科幻又充满希望，让人不禁畅想未来的星际生活。",
+    negative_prompt="色调艳丽，过曝，静态，细节模糊不清，字幕，风格，作品，画作，画面，静止，整体发灰，最差质量，低质量，JPEG压缩残留，丑陋的，残缺的，多余的手指，画得不好的手部，画得不好的脸部，畸形的，毁容的，形态畸形的肢体，手指融合，静止不动的画面，杂乱的背景，三条腿，背景人很多，倒着走",
+    seed=0, tiled=True,
+)
+save_video(video, "video_Wan2.1-T2V-14B.mp4", fps=15, quality=5)
+print("Video generation complete!")

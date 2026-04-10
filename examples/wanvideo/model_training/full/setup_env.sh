@@ -1,0 +1,80 @@
+#!/bin/bash
+# ============================================================
+# Auto-detect GPU backend (MUSA or CUDA) and set environment
+# ============================================================
+#
+# Usage: source setup_env.sh [NUM_GPUS]
+#   NUM_GPUS defaults to 8
+#
+# Exported variables:
+#   ACCELERATOR_BACKEND  - "musa" or "cuda"
+#   ACCELERATE_CONFIG    - path to the accelerate config file
+#   GPU_VISIBLE_DEVICES  - device IDs string
+#   NUM_GPUS             - number of GPUs
+#
+# Detection logic:
+#   1. If ACCELERATOR_BACKEND is already set, respect it
+#   2. Otherwise, detect via `musa-smi` command or /usr/local/musa directory
+
+NUM_GPUS="${1:-8}"
+
+# --- Detect backend ---
+if [ -z "${ACCELERATOR_BACKEND}" ]; then
+    if command -v musa-smi &>/dev/null || [ -d "/usr/local/musa" ]; then
+        export ACCELERATOR_BACKEND="musa"
+    else
+        export ACCELERATOR_BACKEND="cuda"
+    fi
+fi
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+export ACCELERATE_CONFIG="${SCRIPT_DIR}/accelerate_config_fsdp2.yaml"
+
+
+echo "=============================================="
+echo "GPU Backend: $ACCELERATOR_BACKEND"
+echo "=============================================="
+
+if [ "$ACCELERATOR_BACKEND" = "musa" ]; then
+    # ============================================================
+    # MUSA (Moore Threads) Environment
+    # ============================================================
+    export LD_LIBRARY_PATH=/usr/local/openmpi/lib:/usr/local/musa/lib:${LD_LIBRARY_PATH}
+    export MUSA_VISIBLE_DEVICES="$(seq -s, 0 $((NUM_GPUS - 1)))"
+    export MUSA_EXECUTION_TIMEOUT=3200000
+    export MCCL_PROTOS=2
+    export MCCL_ALGOS=1
+    export MCCL_CHECK_POINTERS=0
+    export MCCL_IB_GID_INDEX=3
+    export MUSA_DEVICE_MAX_CONNECTIONS=1
+    export MUSA_BLOCK_SCHEDULE_MODE=1
+    export MCCL_BUFFSIZE=20971520
+    export MCCL_NET_SHARED_BUFFERS=0
+
+    export MUSA_USERQ=1
+    export TORCH_MCCL_AVOID_RECORD_STREAMS=1
+    export TORCH_MUSA_FSDP2_ENABLE_CE_COMM=1
+    export TORCH_MUSA_FSDP2_OVERLAP_LEVEL=2
+    export PYTORCH_MUSA_ALLOC_CONF="expandable_segments:True"
+
+    export FSDP_EXPLICIT_PREFETCH_LAYER_NUM=2
+
+    echo "  MUSA_VISIBLE_DEVICES=$MUSA_VISIBLE_DEVICES"
+
+else
+    # ============================================================
+    # CUDA (NVIDIA) Environment
+    # ============================================================
+    export CUDA_VISIBLE_DEVICES="$(seq -s, 0 $((NUM_GPUS - 1)))"
+    export NCCL_IB_GID_INDEX=3
+    export CUDA_DEVICE_MAX_CONNECTIONS=1
+    export PYTORCH_CUDA_ALLOC_CONF="expandable_segments:True"
+    export FSDP_EXPLICIT_PREFETCH_LAYER_NUM=2
+
+    echo "  CUDA_VISIBLE_DEVICES=$CUDA_VISIBLE_DEVICES"
+
+fi
+
+echo "  NUM_GPUS=$NUM_GPUS"
+echo "  ACCELERATE_CONFIG=$ACCELERATE_CONFIG"
+echo "=============================================="

@@ -1,12 +1,14 @@
 import contextlib
 import gc
+import logging
 import math
 import os
 import subprocess
 from dataclasses import dataclass
 from datetime import timedelta
 from typing import Generator, Iterable, List, Optional, Set, Union
-import logger
+
+logger = logging.getLogger(__name__)
 
 # hardcoded BF16 type peak flops for Moore Threads S4000, and S5000 GPU
 def get_peak_flops(device_name: str) -> int:

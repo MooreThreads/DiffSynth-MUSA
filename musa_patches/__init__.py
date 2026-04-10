@@ -3,21 +3,37 @@ import sys
 import torch
 import torch.utils
 import torch.utils.data
-import torch_musa
 from contextlib import nullcontext
 
+
+def _is_musa_available():
+    """Check if MUSA (Moore Threads) backend is available."""
+    try:
+        import torch_musa
+        return torch.musa.is_available()
+    except (ImportError, AttributeError):
+        return False
+
+IS_MUSA = _is_musa_available()
+
+
 def patch_before_import_diffsynth():
-    from . import wan_video
-    # from . import safetensors_patch
-    # safetensors_patch.patch_safetensors()
+    from .models import wan_video_dit
+    from .pipelines import wan_video
+    from .core.data import unified_dataset, operators
+    from .core.device import npu_compatible_device
+    from .core.vram import disk_map
+    from .diffusion import runner, training_module
 
-
-def patch_after_import_diffsynth():
-    from . import safetensors_patch
-    from . import launch_training_task
 
 
 def patch_after_import_torch():
+    """Apply MUSA-specific torch patches. Only runs when MUSA is available."""
+    if not IS_MUSA:
+        return
+
+    import torch_musa
+
     # 1. Patch for torch.xxx
     torch.cuda.is_available = torch.musa.is_available
     torch.cuda.current_device = lambda : f'musa:{torch.musa.current_device()}'
@@ -153,7 +169,6 @@ def patch_after_import_torch():
     torch.cuda.nvtx.range_pop = _pass_pvtx
 
     # 5. disable dynamo
-    import os
     os.environ["NVTE_TORCH_COMPILE"] = "0"
     os.environ["TORCHDYNAMO_DISABLE"] = "1"
 
@@ -183,7 +198,3 @@ py_patch()
 patch_before_import_diffsynth()
 
 # patch_after_import_torch()
-
-
-
-

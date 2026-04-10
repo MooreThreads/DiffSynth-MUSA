@@ -5,6 +5,7 @@
 # LICENSE file in the root directory of this source tree.
 
 import contextlib
+import logging
 import os
 import pickle
 import time
@@ -13,6 +14,15 @@ from pathlib import Path
 import json
 
 import torch
+
+logger = logging.getLogger(__name__)
+
+# Detect backend: MUSA or CUDA
+try:
+    import torch_musa
+    _IS_MUSA = True
+except ImportError:
+    _IS_MUSA = False
 
 # the number of warmup steps before the active step in each profiling cycle
 profile_freq = 4
@@ -89,8 +99,7 @@ def maybe_enable_profiling(args, global_step):
         with torch.profiler.profile(
             activities=[
                 torch.profiler.ProfilerActivity.CPU,
-                torch.profiler.ProfilerActivity.MUSA,
-                # torch.profiler.ProfilerActivity.CUDA,
+                torch.profiler.ProfilerActivity.MUSA if _IS_MUSA else torch.profiler.ProfilerActivity.CUDA,
             ],
             schedule=torch.profiler.schedule(wait=wait, warmup=warmup_steps, active=active_steps, repeat=repeat_num),
             on_trace_ready=trace_handler,
