@@ -1,0 +1,30 @@
+compute_environment: LOCAL_MACHINE
+debug: false
+distributed_type: FSDP
+downcast_bf16: 'no'
+enable_cpu_affinity: false
+fsdp_config:
+  activation_checkpointing: false
+  auto_wrap_policy: FULL_SHARD
+  backward_prefetch: BACKWARD_PRE
+  cpu_ram_efficient_loading: true
+  forward_prefetch: false
+  fsdp_auto_wrap_policy: TRANSFORMER_BASED
+  fsdp_backward_prefetch_policy: BACKWARD_PRE
+  fsdp_forward_prefetch_policy: FORWARD_NO_PREFETCH
+  fsdp_sharding_strategy: FULL_SHARD
+  fsdp_state_dict_type: FULL_STATE_DICT
+  limit_all_gathers: true
+  sync_module_states: true
+  use_orig_params: true
+machine_rank: 0
+main_training_function: main
+mixed_precision: bf16
+num_machines: 1
+num_processes: 4
+rdzv_backend: static
+same_network: true
+tpu_env: []
+tpu_use_cluster: false
+tpu_use_sudo: false
+use_cpu: false

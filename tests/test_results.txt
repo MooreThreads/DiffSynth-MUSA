@@ -1,0 +1,94 @@
+============================================================
+Accelerate 配置测试结果报告
+============================================================
+Date: 2026-03-11
+GPU Devices: 4,5 (MTT S5000)
+Accelerate Version: 1.13.0
+PyTorch Version: 2.7.1
+MUSA Available: True
+============================================================
+
+测试配置说明:
+- ZeRO Stage 2: DeepSpeed ZeRO-2，分片优化器状态
+- ZeRO Stage 3: DeepSpeed ZeRO-3，分片优化器状态、梯度和参数
+- FSDP 1: PyTorch Fully Sharded Data Parallel (标准版)
+- FSDP 2: PyTorch Fully Sharded Data Parallel v2 (新版本)
+
+============================================================
+测试结果汇总
+============================================================
+
+| 配置类型     | 状态   | 说明                                    |
+|-------------|--------|-----------------------------------------|
+| ZeRO Stage 2 | ✅ PASSED | DeepSpeed ZeRO-2 正常工作              |
+| ZeRO Stage 3 | ✅ PASSED | DeepSpeed ZeRO-3 正常工作              |
+| FSDP 1       | ✅ PASSED | PyTorch FSDP v1 正常工作               |
+| FSDP 2       | ✅ PASSED | PyTorch FSDP v2 正常工作               |
+
+============================================================
+详细测试日志
+============================================================
+
+--- Test 1: FSDP 1 ---
+Testing accelerate configuration: fsdp1
+World size: 2
+MUSA available: True
+MUSA devices: 2
+Model parameters: 907,496 (trainable: 907,496)
+Training completed successfully!
+Average loss: 6.9083
+Result: PASSED
+
+--- Test 2: FSDP 2 ---
+Testing accelerate configuration: fsdp2
+World size: 2
+MUSA available: True
+MUSA devices: 2
+Model parameters: 907,496 (trainable: 907,496)
+Training completed successfully!
+Average loss: 6.9080
+Result: PASSED
+
+--- Test 3: ZeRO Stage 2 ---
+Testing accelerate configuration: zero2
+World size: 2
+MUSA available: True
+MUSA devices: 2
+Model parameters: 907,496 (trainable: 907,496)
+Training completed successfully!
+Average loss: 6.9084
+Result: PASSED
+
+--- Test 4: ZeRO Stage 3 ---
+Testing accelerate configuration: zero3
+World size: 2
+MUSA available: True
+MUSA devices: 2
+Model parameters: 907,496 (trainable: 907,496)
+Training completed successfully!
+Average loss: 6.9086
+Result: PASSED
+
+============================================================
+结论
+============================================================
+
+所有 4 种分布式训练配置均可在 Moore Threads MTT S5000 GPU 上正常工作:
+
+1. ✅ DeepSpeed ZeRO Stage 2 - 可用于中等规模模型训练
+2. ✅ DeepSpeed ZeRO Stage 3 - 可用于大规模模型训练，支持参数分片
+3. ✅ PyTorch FSDP 1 - 标准完全分片数据并行
+4. ✅ PyTorch FSDP 2 - 新版 FSDP，性能优化
+
+使用建议:
+- 对于小规模模型 (参数量 < 1B): 可以使用 ZeRO-2 或 FSDP 1
+- 对于大规模模型 (参数量 > 1B): 建议使用 ZeRO-3 或 FSDP 2
+- FSDP 2 相比 FSDP 1 有更好的内存效率和性能优化
+
+配置文件位置:
+- DiffSynth-Studio-musa-patch/tools/configs/accelerate_config_zero2.yaml
+- DiffSynth-Studio-musa-patch/tools/configs/accelerate_config_zero3.yaml
+- DiffSynth-Studio-musa-patch/tools/configs/accelerate_config_fsdp.yaml
+- DiffSynth-Studio-musa-patch/tools/configs/accelerate_config_fsdp2.yaml
+
+============================================================

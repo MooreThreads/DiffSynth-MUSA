@@ -1,0 +1,30 @@
+output/
+logs/
+checkpoints/
+tboard/
+wandb/
+__pycache__/
+hostfile
+profiler_result/
+output_log/
+outputs/
+*.log
+*events.out*
+*snapshot.pickle
+# Compiled files
+*.py[cod]
+*$py.class
+
+downloads/
+eggs/
+.eggs/
+
+# tmp files
+.swp
+.swo
+
+# vscode files
+.vscode/
+
+.venv/
+*.egg-info

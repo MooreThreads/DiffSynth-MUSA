@@ -1,0 +1,5 @@
+protobuf
+modelscope
+ftfy
+peft
+imageio[ffmpeg]
