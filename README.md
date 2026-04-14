@@ -350,7 +350,93 @@ video,prompt,input_image
 videos/clip1.mp4,"A puppy running","images/frame1.jpg"
 ```
 
-### 7.3 启动训练 / Launch Training
+### 7.3 配置训练数据路径 / Configure Training Data Paths
+
+**中文**
+
+训练脚本通过两个关键变量指定数据集路径，所有训练脚本（`examples/wanvideo/model_training/full/*.sh`）头部均有以下配置段：
+
+```bash
+# ============================================================
+# Dataset Configuration
+# ============================================================
+DATASET_NAME="/path/to/datasets/demo_video_dataset/videos"
+DATASET_META_NAME="/path/to/datasets/demo_video_dataset/metadata.csv"
+```
+
+- **`DATASET_NAME`**：对应启动参数 `--dataset_base_path`，即数据集的根目录。metadata.csv 中所有相对路径（如 `videos/clip1.mp4`）都基于此目录解析。
+- **`DATASET_META_NAME`**：对应启动参数 `--dataset_metadata_path`，即元数据 CSV/JSON 文件的绝对路径。
+
+**推荐的目录结构** / Recommended directory structure：
+
+```
+/path/to/datasets/my_dataset/
+├── metadata.csv              # 元数据文件
+├── videos/                   # 视频/图像文件目录
+│   ├── clip1.mp4
+│   ├── clip2.mp4
+│   └── ...
+└── images/                   # I2V 训练用的参考图像目录（可选）
+    ├── ref1.jpg
+    └── ref2.jpg
+```
+
+**修改数据集路径**：将脚本中的两个变量改为您自己的路径即可，例如：
+
+```bash
+DATASET_NAME="/data/my_training_data"
+DATASET_META_NAME="/data/my_training_data/metadata.csv"
+```
+
+**配置模型路径**：训练脚本中的 `--model_id_with_origin_paths` 参数指定预训练模型文件，格式为 `模型目录:文件匹配模式`，多个文件用逗号分隔。修改为您的模型存放路径：
+
+```bash
+# T2V 模型路径示例（以 Wan2.1-T2V-1.3B 为例）
+--model_id_with_origin_paths "/path/to/models/Wan2.1-T2V-1.3B:diffusion_pytorch_model*.safetensors,/path/to/models/Wan2.1-T2V-1.3B:models_t5_umt5-xxl-enc-bf16.pth,/path/to/models/Wan2.1-T2V-1.3B:Wan2.1_VAE.pth"
+
+# I2V 模型需要额外加载 CLIP 图像编码器
+--model_id_with_origin_paths "/path/to/models/Wan2.1-I2V-14B-480P:diffusion_pytorch_model*.safetensors,/path/to/models/Wan2.1-I2V-14B-480P:models_t5_umt5-xxl-enc-bf16.pth,/path/to/models/Wan2.1-I2V-14B-480P:Wan2.1_VAE.pth,/path/to/models/Wan2.1-I2V-14B-480P:models_clip_open-clip-xlm-roberta-large-vit-huge-14.pth"
+
+# Wan2.2 模型分 high_noise / low_noise 两个子目录
+--model_id_with_origin_paths "/path/to/models/Wan2.2-T2V-A14B:high_noise_model/diffusion_pytorch_model*.safetensors,..."
+```
+
+**English**
+
+Training scripts specify dataset paths through two key variables at the top of each script (`examples/wanvideo/model_training/full/*.sh`):
+
+```bash
+# ============================================================
+# Dataset Configuration
+# ============================================================
+DATASET_NAME="/path/to/datasets/demo_video_dataset/videos"
+DATASET_META_NAME="/path/to/datasets/demo_video_dataset/metadata.csv"
+```
+
+- **`DATASET_NAME`** → `--dataset_base_path`: The dataset root directory. All relative paths in metadata.csv (e.g. `videos/clip1.mp4`) are resolved relative to this directory.
+- **`DATASET_META_NAME`** → `--dataset_metadata_path`: The absolute path to the CSV/JSON metadata file.
+
+**To use your own dataset**, simply update these two variables in the script:
+
+```bash
+DATASET_NAME="/data/my_training_data"
+DATASET_META_NAME="/data/my_training_data/metadata.csv"
+```
+
+**Configure model paths**: The `--model_id_with_origin_paths` parameter specifies pretrained model files in the format `model_dir:file_glob_pattern`, with multiple entries separated by commas. Update to your model directory:
+
+```bash
+# T2V model example (Wan2.1-T2V-1.3B)
+--model_id_with_origin_paths "/path/to/models/Wan2.1-T2V-1.3B:diffusion_pytorch_model*.safetensors,/path/to/models/Wan2.1-T2V-1.3B:models_t5_umt5-xxl-enc-bf16.pth,/path/to/models/Wan2.1-T2V-1.3B:Wan2.1_VAE.pth"
+
+# I2V models require an additional CLIP image encoder
+--model_id_with_origin_paths "/path/to/models/Wan2.1-I2V-14B-480P:diffusion_pytorch_model*.safetensors,...,/path/to/models/Wan2.1-I2V-14B-480P:models_clip_open-clip-xlm-roberta-large-vit-huge-14.pth"
+
+# Wan2.2 models have high_noise/low_noise sub-directories
+--model_id_with_origin_paths "/path/to/models/Wan2.2-T2V-A14B:high_noise_model/diffusion_pytorch_model*.safetensors,..."
+```
+
+### 7.4 启动训练 / Launch Training
 
 #### 单机 8 卡训练（T2V）/ Single-node 8-GPU Training (T2V)
 
@@ -402,7 +488,7 @@ Wan2.2-A14B requires two-stage training: first train the high-noise model (times
 bash examples/wanvideo/model_training/full/Wan2.2-T2V-A14B.sh
 ```
 
-### 7.4 自定义训练脚本 / Custom Training Script
+### 7.5 自定义训练脚本 / Custom Training Script
 
 ```bash
 source examples/wanvideo/model_training/full/setup_env.sh 8
