@@ -127,8 +127,9 @@ cat /usr/local/musa/version.json
 ### Base Docker Image
 
 ```text
-<CI_IMAGE>
+docker run -it --privileged --name <container_name> --env MTHREADS_VISIBLE_DEVICES=all --shm-size=256g -v <your_data/model_path> <CI_IMAGE> /bin/bash
 ```
+
 
 **中文** — 推荐使用以上基础镜像，已包含 MUSA DDK 4.3.5、torch_musa 2.7.1 及相关依赖，无需从零构建 torch_musa。
 
@@ -137,15 +138,15 @@ cat /usr/local/musa/version.json
 ### 4.1 完整安装（MUSA 环境）/ Full Installation (MUSA)
 
 ```bash
-# ========== 第一步：若是 MUSA 环境，且没有安装 torch_musa 请构建 torch_musa ==========
-# Step 1: If using MUSA and torch_musa is not installed, build it first
+# ========== Step 1: 构建 torch_musa（如已安装可跳过）==========
+# Step 1: Build torch_musa (skip if already installed)
 git clone <TORCH_MUSA_REPO_URL>
 cd torch_musa
 bash build.sh    # 使用 main 分支 / Use main branch
 cd ..
 
-# ========== 第二步：克隆并安装 DiffSynth-Studio ==========
-# Step 2: Clone and install DiffSynth-Studio
+# ========== Step 2: 克隆 DiffSynth-Studio ==========
+# Step 2: Clone DiffSynth-Studio
 git clone https://github.com/modelscope/DiffSynth-Studio.git
 cd DiffSynth-Studio
 # 请按照官方原版 DiffSynth-Studio 的安装指南安装。
@@ -153,34 +154,59 @@ cd DiffSynth-Studio
 # Please follow the official DiffSynth-Studio installation guide.
 # On MUSA, skip torch and NVIDIA-related dependencies.
 
-# ========== 第三步：克隆 MUSA Patch / Step 3: Clone MUSA Patch ==========
-git clone <REPOSITORY_URL> ========== 第四步：创建虚拟环境 / Step 4: Create Virtual Environment ==========
+# ========== Step 3: 安装 DeepSpeed（MUSA 版）==========
+# Step 3: Install DeepSpeed (MUSA build)
+git clone -b kuae-release-2.1 <REPOSITORY_URL> DeepSpeed
+DS_ACCELERATOR=musa DS_BUILD_FUSED_ADAM=1 DS_BUILD_CPU_ADAM=1 python setup.py develop
+cd ..
+
+# ========== Step 4: 安装 uv ==========
+# Step 4: Install uv
+curl -LsSf https://astral.sh/uv/install.sh | sh
+grep -qF 'export PATH="$HOME/.local/bin:$PATH"' ~/.bashrc || echo 'export PATH="$HOME/.local/bin:$PATH"' >> ~/.bashrc
+source ~/.bashrc
+
+# ========== Step 5: 克隆 MUSA Patch ==========
+# Step 5: Clone MUSA Patch
+git clone <REPOSITORY_URL> ========== Step 6: 创建虚拟环境 ==========
+# Step 6: Create Virtual Environment
 cd DiffSynth-Studio-musa-patch
 uv venv --python 3.10 --system-site-packages
 source .venv/bin/activate
 
-# ========== 第五步：安装依赖 / Step 5: Install Dependencies ==========
+# ========== Step 7: 安装依赖 ==========
+# Step 7: Install Dependencies
 uv pip install --no-deps -r requirements.txt
 cd ..
-# 先安装 patch 包，再安装 diffsynth / Install patch first, then diffsynth
-uv pip install -e DiffSynth-Studio-musa-patch --no-deps
+# 安装 diffsynth / Install diffsynth
 uv pip install -e . --no-deps
 ```
 
 ### 4.2 CUDA 环境安装 / CUDA Installation
 
-在 CUDA 环境下，patch 包同样适用（自动检测后端）。安装流程相同，跳过 `torch_musa` 构建步骤即可。
+在 CUDA 环境下，patch 包同样适用（自动检测后端）。安装流程相同，跳过 `torch_musa` 和 DeepSpeed 构建步骤即可。
 
 ```bash
+# 克隆 DiffSynth-Studio / Clone DiffSynth-Studio
 git clone https://github.com/modelscope/DiffSynth-Studio.git
 cd DiffSynth-Studio
+
+# 安装 uv / Install uv
+curl -LsSf https://astral.sh/uv/install.sh | sh
+grep -qF 'export PATH="$HOME/.local/bin:$PATH"' ~/.bashrc || echo 'export PATH="$HOME/.local/bin:$PATH"' >> ~/.bashrc
+source ~/.bashrc
+
+# 克隆 MUSA Patch / Clone MUSA Patch
 git clone https://github.com/your-org/DiffSynth-Studio-musa-patch.git
 
+# 创建虚拟环境并安装依赖 / Create venv and install dependencies
 cd DiffSynth-Studio-musa-patch
 uv venv --python 3.10 --system-site-packages
 source .venv/bin/activate
+uv pip install --no-deps -r requirements.txt
 cd ..
-uv pip install -e DiffSynth-Studio-musa-patch --no-deps
+
+# 安装 diffsynth / Install diffsynth
 uv pip install -e . --no-deps
 ```
 
