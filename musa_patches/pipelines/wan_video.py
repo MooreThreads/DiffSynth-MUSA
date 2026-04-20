@@ -9,7 +9,7 @@ from diffsynth.pipelines.wan_video import (
 )
 from diffsynth.models.wan_video_dit import sinusoidal_embedding_1d
 
-def input_video_embedder_process_patched(self, pipe, input_video, noise, tiled, tile_size, tile_stride, vace_reference_image):
+def input_video_embedder_process_patched(self, pipe, input_video, noise, tiled, tile_size, tile_stride, vace_reference_image, framewise_decoding=False):
     if input_video is None:
         return {"latents": noise}
 
@@ -20,13 +20,16 @@ def input_video_embedder_process_patched(self, pipe, input_video, noise, tiled, 
 
     # Pass dtype to preprocess_video
     input_video = pipe.preprocess_video(input_video, torch_dtype=vae_dtype)
-    input_latents = pipe.vae.encode(
-        input_video,
-        device=pipe.device,
-        tiled=tiled,
-        tile_size=tile_size,
-        tile_stride=tile_stride
-    ).to(dtype=pipe.torch_dtype, device=pipe.device)
+    if framewise_decoding:
+        input_video = pipe.vae.encode_framewise(input_video, device=pipe.device)
+    else:
+        input_latents = pipe.vae.encode(
+            input_video,
+            device=pipe.device,
+            tiled=tiled,
+            tile_size=tile_size,
+            tile_stride=tile_stride
+        ).to(dtype=pipe.torch_dtype, device=pipe.device)
 
     if vace_reference_image is not None:
         if not isinstance(vace_reference_image, list):
