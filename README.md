@@ -170,7 +170,7 @@ source .venv/bin/activate
 
 # ========== Step 6: 安装依赖 ==========
 # Step 6: Install Dependencies
-uv pip install --no-deps -r requirements.txt
+uv pip install --no-deps -r requirements.txt --index-strategy unsafe-best-match
 cd ..
 # 安装 diffsynth / Install diffsynth
 uv pip install -e . --no-deps
