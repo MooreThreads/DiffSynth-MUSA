@@ -4,7 +4,7 @@
 # GPU Environment (auto-detect MUSA/CUDA)
 # ============================================================
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-source "${SCRIPT_DIR}/setup_env.sh" 8
+source "${SCRIPT_DIR}/../setup_env.sh" 8
 
 # ============================================================
 # Dataset Configuration

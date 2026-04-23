@@ -22,7 +22,7 @@ def patch_before_import_diffsynth():
     from .pipelines import wan_video
     from .core.data import unified_dataset, operators
     from .core.device import npu_compatible_device
-    from .core.vram import disk_map
+    from .core.vram import disk_map, layers
     from .diffusion import runner, training_module
 
 

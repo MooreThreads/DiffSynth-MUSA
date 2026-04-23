@@ -60,7 +60,7 @@ The patch uses a **dual-backend adaptive** design: it automatically detects the 
 | Python | 3.10 | / |
 | PyTorch | 2.7.1 | commit: `e2d141dbde55c2a4370fac5165b0561b6af4798b` |
 | torch_musa | 2.7.1 | commit: `9f1bb312567dde50f75fb2c86c74d40ad794a08e` |
-| DiffSynth-Studio | 2.0.5 | commit: `c5aaa1da418f17b74c42da6cc973af73dab94e7f` |
+| DiffSynth-Studio | 2.0.9 | commit: `5c89a15b9aa1e19d311108511970dca1718f4d69` |
 | uv | latest | Python 包管理器 |
 
 **中文** — 已验证的 MUSA 驱动及工具链版本：
@@ -154,28 +154,22 @@ cd DiffSynth-Studio
 # Please follow the official DiffSynth-Studio installation guide.
 # On MUSA, skip torch and NVIDIA-related dependencies.
 
-# ========== Step 3: 安装 DeepSpeed（MUSA 版）==========
-# Step 3: Install DeepSpeed (MUSA build)
-git clone -b kuae-release-2.1 <REPOSITORY_URL> DeepSpeed
-DS_ACCELERATOR=musa DS_BUILD_FUSED_ADAM=1 DS_BUILD_CPU_ADAM=1 python setup.py develop
-cd ..
-
-# ========== Step 4: 安装 uv ==========
-# Step 4: Install uv
+# ========== Step 3: 安装 uv ==========
+# Step 3: Install uv
 curl -LsSf https://astral.sh/uv/install.sh | sh
 grep -qF 'export PATH="$HOME/.local/bin:$PATH"' ~/.bashrc || echo 'export PATH="$HOME/.local/bin:$PATH"' >> ~/.bashrc
 source ~/.bashrc
 
-# ========== Step 5: 克隆 MUSA Patch ==========
-# Step 5: Clone MUSA Patch
-git clone <REPOSITORY_URL> ========== Step 6: 创建虚拟环境 ==========
-# Step 6: Create Virtual Environment
+# ========== Step 4: 克隆 MUSA Patch ==========
+# Step 4: Clone MUSA Patch
+git clone <REPOSITORY_URL> ========== Step 5: 创建虚拟环境 ==========
+# Step 5: Create Virtual Environment
 cd DiffSynth-Studio-musa-patch
 uv venv --python 3.10 --system-site-packages
 source .venv/bin/activate
 
-# ========== Step 7: 安装依赖 ==========
-# Step 7: Install Dependencies
+# ========== Step 6: 安装依赖 ==========
+# Step 6: Install Dependencies
 uv pip install --no-deps -r requirements.txt
 cd ..
 # 安装 diffsynth / Install diffsynth
@@ -184,7 +178,7 @@ uv pip install -e . --no-deps
 
 ### 4.2 CUDA 环境安装 / CUDA Installation
 
-在 CUDA 环境下，patch 包同样适用（自动检测后端）。安装流程相同，跳过 `torch_musa` 和 DeepSpeed 构建步骤即可。
+在 CUDA 环境下，patch 包同样适用（自动检测后端）。安装流程相同，跳过 `torch_musa` 构建步骤即可。
 
 ```bash
 # 克隆 DiffSynth-Studio / Clone DiffSynth-Studio
@@ -347,12 +341,29 @@ Before training, use `setup_env.sh` to auto-configure the GPU environment:
 
 ```bash
 # 自动检测并配置 8 GPU 环境 / Auto-detect and configure 8 GPU environment
-source examples/wanvideo/model_training/full/setup_env.sh 8
+source examples/wanvideo/model_training/setup_env.sh 8
 
 # 脚本会自动设置 / The script auto-configures:
 # - MUSA: MUSA_VISIBLE_DEVICES, MCCL_*, TORCH_MUSA_FSDP2_*
 # - CUDA: CUDA_VISIBLE_DEVICES, NCCL_*, PYTORCH_CUDA_ALLOC_CONF
 ```
+
+**中文** — `setup_env.sh` 和 `accelerate_config_fsdp2.yaml` 位于 `model_training/` 目录下，由 `full/` 和 `lora/` 下的训练脚本共享引用：
+
+```
+examples/wanvideo/model_training/
+├── setup_env.sh                    # 共享环境配置脚本 / Shared env setup
+├── accelerate_config_fsdp2.yaml    # 共享 FSDP2 配置 / Shared FSDP2 config
+├── train.py
+├── full/                           # 全参数训练脚本 / Full-parameter training
+│   ├── Wan2.1-T2V-1.3B.sh
+│   └── ...
+└── lora/                           # LoRA 训练脚本 / LoRA training
+    ├── Wan2.1-T2V-1.3B.sh
+    └── ...
+```
+
+**English** — `setup_env.sh` and `accelerate_config_fsdp2.yaml` reside in the `model_training/` directory and are shared by training scripts under `full/` and `lora/`:
 
 ### 7.2 准备数据集 / Prepare Dataset
 
@@ -380,7 +391,7 @@ videos/clip1.mp4,"A puppy running","images/frame1.jpg"
 
 **中文**
 
-训练脚本通过两个关键变量指定数据集路径，所有训练脚本（`examples/wanvideo/model_training/full/*.sh`）头部均有以下配置段：
+训练脚本通过两个关键变量指定数据集路径，所有训练脚本（`examples/wanvideo/model_training/full/*.sh` 和 `lora/*.sh`）头部均有以下配置段：
 
 ```bash
 # ============================================================
@@ -429,7 +440,7 @@ DATASET_META_NAME="/data/my_training_data/metadata.csv"
 
 **English**
 
-Training scripts specify dataset paths through two key variables at the top of each script (`examples/wanvideo/model_training/full/*.sh`):
+Training scripts specify dataset paths through two key variables at the top of each script (`examples/wanvideo/model_training/full/*.sh` and `lora/*.sh`):
 
 ```bash
 # ============================================================
@@ -517,7 +528,7 @@ bash examples/wanvideo/model_training/full/Wan2.2-T2V-A14B.sh
 ### 7.5 自定义训练脚本 / Custom Training Script
 
 ```bash
-source examples/wanvideo/model_training/full/setup_env.sh 8
+source examples/wanvideo/model_training/setup_env.sh 8
 source DiffSynth-Studio-musa-patch/.venv/bin/activate
 
 accelerate launch \

@@ -22,7 +22,7 @@ else:
         total_vram = torch.cuda.mem_get_info("cuda")[1] / (1024 ** 3)
     except Exception:
         total_vram = 32
-    
+
 # VRAM config for large model with disk offload
 vram_config = {
     "offload_dtype": "disk",  # Offload to disk
@@ -36,19 +36,35 @@ vram_config = {
 }
 
 model_base_path = "/path/to/models/Wan2.2-TI2V-5B"
+sft_model_path = None
+lora_model_path = None
+dit_model_config = ModelConfig(model_id=model_base_path, origin_file_pattern="diffusion_pytorch_model*.safetensors", skip_download=True, **vram_config) \
+    if sft_model_path is None else ModelConfig(path=sft_model_path, **vram_config)
 
 pipe = WanVideoPipeline.from_pretrained(
     torch_dtype=torch.bfloat16,
     device=target_device,
     model_configs=[
-        ModelConfig(model_id=model_base_path, origin_file_pattern="diffusion_pytorch_model*.safetensors", skip_download=True, **vram_config),
+        dit_model_config,
         ModelConfig(model_id=model_base_path, origin_file_pattern="models_t5_umt5-xxl-enc-bf16.pth", skip_download=True, **vram_config),
         ModelConfig(model_id=model_base_path, origin_file_pattern="Wan2.2_VAE.pth", skip_download=True, **vram_config),
     ],
     tokenizer_config=ModelConfig(model_id=model_base_path, origin_file_pattern="google/umt5-xxl/", skip_download=True),
     redirect_common_files=False,
-    vram_limit=total_vram - 2,  
+    vram_limit=total_vram - 2,
 )
+
+if lora_model_path is not None:
+    from diffsynth.core.loader.file import load_state_dict
+    lora_state_dict = load_state_dict(lora_model_path, torch_dtype=torch.bfloat16, device="cpu")
+    lora_state_dict = {k: v.to(target_device) for k, v in lora_state_dict.items()}
+    pipe.load_lora(pipe.dit, state_dict=lora_state_dict, alpha=1)
+
+video_type = "original"
+if sft_model_path:
+    video_type = "full"
+elif lora_model_path:
+    video_type = "lora"
 
 # Text-to-video
 video = pipe(
@@ -59,8 +75,7 @@ video = pipe(
     num_frames=121,
 )
 
-
-save_video(video, "video_1_Wan2.2-TI2V-5B.mp4", fps=15, quality=5)
+save_video(video, f"video_1_Wan2.2-TI2V-5B_{video_type}.mp4", fps=15, quality=5)
 
 image = Image.open("/path/to/datasets/examples_in_diffsynth/data/examples/wan/cat_fightning.jpg").convert("RGB").resize((1248, 704))
 
@@ -74,6 +89,6 @@ video = pipe(
     num_frames=121,
 )
 
-save_video(video, "video_2_Wan2.2-TI2V-5B.mp4", fps=15, quality=5)
+save_video(video, f"video_2_Wan2.2-TI2V-5B_{video_type}.mp4", fps=15, quality=5)
 
 print("Video generation complete!")

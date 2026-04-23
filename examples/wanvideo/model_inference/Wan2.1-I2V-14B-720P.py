@@ -22,7 +22,7 @@ else:
         total_vram = torch.cuda.mem_get_info("cuda")[1] / (1024 ** 3)
     except Exception:
         total_vram = 32
-    
+
 # VRAM config for large model with disk offload
 vram_config = {
     "offload_dtype": "disk",  # Offload to disk
@@ -36,22 +36,33 @@ vram_config = {
 }
 
 model_base_path = "/path/to/models/Wan2.1-I2V-14B-480P"
+sft_model_path = None
+lora_model_path = None
+dit_model_config = ModelConfig(model_id=model_base_path, origin_file_pattern="diffusion_pytorch_model*.safetensors", skip_download=True, **vram_config) \
+    if sft_model_path is None else ModelConfig(path=sft_model_path, **vram_config)
 
 pipe = WanVideoPipeline.from_pretrained(
     torch_dtype=torch.bfloat16,
     device=target_device,
     model_configs=[
-        ModelConfig(model_id=model_base_path, origin_file_pattern="diffusion_pytorch_model*.safetensors", skip_download=True, **vram_config),
+        dit_model_config,
         ModelConfig(model_id=model_base_path, origin_file_pattern="models_t5_umt5-xxl-enc-bf16.pth", skip_download=True, **vram_config),
         ModelConfig(model_id=model_base_path, origin_file_pattern="Wan2.1_VAE.pth", skip_download=True, **vram_config),
         ModelConfig(model_id=model_base_path, origin_file_pattern="models_clip_open-clip-xlm-roberta-large-vit-huge-14.pth", skip_download=True, **vram_config),
     ],
     tokenizer_config=ModelConfig(model_id=model_base_path, origin_file_pattern="google/umt5-xxl/", skip_download=True),
     redirect_common_files=False,
-    vram_limit=total_vram - 2,  
+    vram_limit=total_vram - 2,
 )
 
+if lora_model_path is not None:
+    from diffsynth.core.loader.file import load_state_dict
+    lora_state_dict = load_state_dict(lora_model_path, torch_dtype=torch.bfloat16, device="cpu")
+    lora_state_dict = {k: v.to(target_device) for k, v in lora_state_dict.items()}
+    pipe.load_lora(pipe.dit, state_dict=lora_state_dict, alpha=1)
+
 image = Image.open("/path/to/datasets/examples_in_diffsynth/data/examples/wan/input_image.jpg").convert("RGB")
+
 # Image-to-video
 video = pipe(
     prompt="一艘小船正勇敢地乘风破浪前行。蔚蓝的大海波涛汹涌，白色的浪花拍打着船身，但小船毫不畏惧，坚定地驶向远方。阳光洒在水面上，闪烁着金色的光芒，为这壮丽的场景增添了一抹温暖。镜头拉近，可以看到船上的旗帜迎风飘扬，象征着不屈的精神与冒险的勇气。这段画面充满力量，激励人心，展现了面对挑战时的无畏与执着。",
@@ -60,5 +71,12 @@ video = pipe(
     seed=0, tiled=True,
     height=720, width=1280,
 )
-save_video(video, "video_Wan2.1-I2V-14B-720P.mp4", fps=15, quality=5)
+
+video_type = "original"
+if sft_model_path:
+    video_type = "full"
+elif lora_model_path:
+    video_type = "lora"
+
+save_video(video, f"video_Wan2.1-I2V-14B-720P_{video_type}.mp4", fps=15, quality=5)
 print("Video generation complete!")
