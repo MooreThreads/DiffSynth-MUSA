@@ -1,6 +1,7 @@
 import diffsynth.models.wan_video_dit
 import diffsynth.models.wan_video_mot
 import torch
+import torch.nn.functional as F
 from einops import rearrange
 from typing import Optional, Tuple
 from diffsynth.models.wan_video_dit import modulate
@@ -210,6 +211,10 @@ def ditblock_forward_patched(self, x, context, t_mod, freqs):
     x = self.gate(x, gate_mlp, self.ffn(input_x))
     return x
 
+def rmsnorm_forward_patched(self, x):
+    return F.rms_norm(x, self.normalized_shape, self.weight, self.eps)
+
+
 def apply_wan_video_dit():
     diffsynth.models.wan_video_dit.precompute_freqs_cis = precompute_freqs_cis_patched
     diffsynth.models.wan_video_dit.sinusoidal_embedding_1d = sinusoidal_embedding_1d_patched
@@ -217,5 +222,6 @@ def apply_wan_video_dit():
     # diffsynth.models.wan_video_dit.SelfAttention.forward = selfattn_forward_patched
     diffsynth.models.wan_video_dit.DiTBlock.forward = ditblock_forward_patched
     diffsynth.models.wan_video_mot.MotWanModel.compute_freqs_mot = compute_freqs_mot_patched
+    diffsynth.models.wan_video_dit.RMSNorm.forward = rmsnorm_forward_patched
 
 apply_wan_video_dit()

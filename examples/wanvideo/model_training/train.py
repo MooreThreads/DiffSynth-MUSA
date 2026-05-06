@@ -28,7 +28,6 @@ class WanTrainingModule(DiffusionTrainingModule):
         task="sft",
         max_timestep_boundary=1.0,
         min_timestep_boundary=0.0,
-        device_mesh=None,
         batch_size=1,
         recompute_num_layers=None,
     ):
@@ -37,9 +36,8 @@ class WanTrainingModule(DiffusionTrainingModule):
         if not use_gradient_checkpointing:
             warnings.warn("Gradient checkpointing is detected as disabled. To prevent out-of-memory errors, the training framework will forcibly enable gradient checkpointing.")
             use_gradient_checkpointing = True
-            
+
         self.batch_size = batch_size
-        self.device_mesh = device_mesh
         
         # Load models
         model_configs = self.parse_model_configs(model_paths, model_id_with_origin_paths, fp8_models=fp8_models, offload_models=offload_models, device=device)
@@ -578,33 +576,75 @@ def wan_parser():
                           help="Batch size per GPU. WARNING: Video training needs huge VRAM!")
     parser.add_argument("--recompute_num_layers", type=int, default=None,
                           help="Number of layers to apply gradient checkpointing (recompute). Only the first N layers will use recompute. If None, all layers use recompute.")
+    parser.add_argument("--log_interval", type=int, default=1,
+                          help="Log loss every N optimizer steps.")
+    parser.add_argument("--log_with", type=str, default="tensorboard",
+                          help="Accelerator tracker backend: tensorboard, wandb, or none.")
+    parser.add_argument("--warmup_steps", type=int, default=0,
+                          help="Number of optimizer steps for linear lr warmup. 0 = no warmup.")
+    parser.add_argument("--max_grad_norm", type=float, default=None,
+                          help="Max gradient norm for clipping. None = no clipping.")
+    parser.add_argument("--seed", type=int, default=42,
+                          help="Random seed for reproducibility.")
     return parser
 
 
 if __name__ == "__main__":
     parser = wan_parser()
     args = parser.parse_args()
-    
-    
+
+    # Seed FIRST, before any random operation (model init, data loading, etc.)
+    if args.seed is not None:
+        from accelerate.utils import set_seed
+        set_seed(args.seed)
+        print(f"[Seed] Setting random seed to {args.seed} for reproducibility")
+
     # Print batch_size info
     if args.batch_size > 1:
         print(f"[Info] Using batch_size={args.batch_size}. Make sure you have enough VRAM!")
         print(f"[Info] Recommended: batch_size={args.batch_size}, height={args.height}, width={args.width}, num_frames={args.num_frames}")
-    
-    
+
+    # Derive log_dir from output_path so user doesn't need to specify separately
+    args.log_dir = os.path.join(args.output_path, "logs")
+    os.makedirs(args.log_dir, exist_ok=True)
+
+    # Build Accelerator with tracker support (Method 2: accelerator.log)
+    log_with = args.log_with if args.log_with.lower() != "none" else None
     accelerator = accelerate.Accelerator(
         gradient_accumulation_steps=args.gradient_accumulation_steps,
+        log_with=log_with,
+        project_dir=args.log_dir,
         kwargs_handlers=[accelerate.DistributedDataParallelKwargs(find_unused_parameters=args.find_unused_parameters)],
     )
-    
-    device_mesh = None
+
+    # Create DeviceMesh for manual FSDP2 sharding of text_encoder/image_encoder
+    # This is independent of accelerator's distributed backend (FSDP, DeepSpeed, etc.)
     if torch.distributed.is_initialized():
         world_size = torch.distributed.get_world_size()
-        # Auto-detect device type for FSDP2 DeviceMesh
+        local_world_size = int(os.environ.get("LOCAL_WORLD_SIZE", world_size))
+        num_nodes = world_size // local_world_size
         device_type = "musa" if musa_patches.IS_MUSA else "cuda"
-        device_mesh = torch.distributed.DeviceMesh(device_type, list(range(world_size)))
-        print(f"[Info] Created device_mesh for FSDP2: {world_size}_{device_mesh}")
-        
+
+        if num_nodes > 1:
+            # HSDP: 2D mesh — shard within node, replicate across nodes
+            mesh = torch.distributed.DeviceMesh(
+                device_type,
+                torch.arange(world_size).reshape(num_nodes, local_world_size),
+                mesh_dim_names=("replicate", "shard"),
+            )
+            args.device_mesh = mesh
+            print(f"[Info] device_mesh: {mesh.mesh.shape}, HSDP=yes")
+        else:
+            # 单机: 1D mesh, full shard
+            mesh = torch.distributed.DeviceMesh(
+                device_type, list(range(world_size))
+            )
+            args.device_mesh = mesh
+            print(f"[Info] device_mesh: {mesh.mesh.shape}, HSDP=no")
+
+    else:
+        args.device_mesh = None
+
     dataset = UnifiedDataset(
         base_path=args.dataset_base_path,
         metadata_path=args.dataset_metadata_path,
@@ -647,7 +687,6 @@ if __name__ == "__main__":
         device="cpu" if args.initialize_model_on_cpu else accelerator.device,
         max_timestep_boundary=args.max_timestep_boundary,
         min_timestep_boundary=args.min_timestep_boundary,
-        device_mesh=device_mesh,
         batch_size=args.batch_size,
         recompute_num_layers=args.recompute_num_layers,
     )

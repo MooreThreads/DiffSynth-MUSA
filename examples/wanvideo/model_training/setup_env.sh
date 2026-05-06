@@ -3,8 +3,9 @@
 # Auto-detect GPU backend (MUSA or CUDA) and set environment
 # ============================================================
 #
-# Usage: source setup_env.sh [NUM_GPUS]
+# Usage: source setup_env.sh [NUM_GPUS] [MODE]
 #   NUM_GPUS defaults to 8
+#   MODE     defaults to "fsdp2", can be "deepspeed"
 #
 # Exported variables:
 #   ACCELERATOR_BACKEND  - "musa" or "cuda"
@@ -17,6 +18,7 @@
 #   2. Otherwise, detect via `musa-smi` command or /usr/local/musa directory
 
 NUM_GPUS="${1:-8}"
+MODE="${2:-fsdp2}"
 
 # --- Detect backend ---
 if [ -z "${ACCELERATOR_BACKEND}" ]; then
@@ -28,11 +30,21 @@ if [ -z "${ACCELERATOR_BACKEND}" ]; then
 fi
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-export ACCELERATE_CONFIG="${SCRIPT_DIR}/accelerate_config_fsdp2.yaml"
+
+# --- Select accelerate config by mode ---
+case "$MODE" in
+    deepspeed)
+        export ACCELERATE_CONFIG="${SCRIPT_DIR}/accelerate_config_zero2.yaml"
+        ;;
+    fsdp2|*)
+        export ACCELERATE_CONFIG="${SCRIPT_DIR}/accelerate_config_fsdp2.yaml"
+        ;;
+esac
 
 
 echo "=============================================="
 echo "GPU Backend: $ACCELERATOR_BACKEND"
+echo "Distributed Mode: $MODE"
 echo "=============================================="
 
 if [ "$ACCELERATOR_BACKEND" = "musa" ]; then
@@ -53,11 +65,13 @@ if [ "$ACCELERATOR_BACKEND" = "musa" ]; then
 
     export MUSA_USERQ=1
     export TORCH_MCCL_AVOID_RECORD_STREAMS=1
-    export TORCH_MUSA_FSDP2_ENABLE_CE_COMM=1
-    export TORCH_MUSA_FSDP2_OVERLAP_LEVEL=2
     export PYTORCH_MUSA_ALLOC_CONF="expandable_segments:True"
 
-    export FSDP_EXPLICIT_PREFETCH_LAYER_NUM=2
+    if [ "$MODE" = "fsdp2" ]; then
+        export TORCH_MUSA_FSDP2_ENABLE_CE_COMM=1
+        export TORCH_MUSA_FSDP2_OVERLAP_LEVEL=2
+        export FSDP_EXPLICIT_PREFETCH_LAYER_NUM=2
+    fi
 
     echo "  MUSA_VISIBLE_DEVICES=$MUSA_VISIBLE_DEVICES"
 
@@ -69,7 +83,10 @@ else
     export NCCL_IB_GID_INDEX=3
     export CUDA_DEVICE_MAX_CONNECTIONS=1
     export PYTORCH_CUDA_ALLOC_CONF="expandable_segments:True"
-    export FSDP_EXPLICIT_PREFETCH_LAYER_NUM=2
+
+    if [ "$MODE" = "fsdp2" ]; then
+        export FSDP_EXPLICIT_PREFETCH_LAYER_NUM=2
+    fi
 
     echo "  CUDA_VISIBLE_DEVICES=$CUDA_VISIBLE_DEVICES"
 

@@ -60,7 +60,7 @@ The patch uses a **dual-backend adaptive** design: it automatically detects the 
 | Python | 3.10 | / |
 | PyTorch | 2.7.1 | commit: `e2d141dbde55c2a4370fac5165b0561b6af4798b` |
 | torch_musa | 2.7.1 | commit: `9f1bb312567dde50f75fb2c86c74d40ad794a08e` |
-| DiffSynth-Studio | 2.0.9 | commit: `5c89a15b9aa1e19d311108511970dca1718f4d69` |
+| DiffSynth-Studio | 2.0.11 | commit: `44c52da807c6c97e7f0501cf48f701736c7e9ce1` |
 | uv | latest | Python 包管理器 |
 
 **中文** — 已验证的 MUSA 驱动及工具链版本：
@@ -117,7 +117,7 @@ cat /usr/local/musa/version.json
 | 依赖 | 版本要求 | 说明 |
 |------|----------|------|
 | Python | >= 3.10 | / |
-| PyTorch | >= 2.5 | CUDA 版本 |
+| PyTorch | >= 2.7 | CUDA 版本 |
 | DiffSynth-Studio | latest (main branch) | 基础框架 |
 
 ---
@@ -354,6 +354,7 @@ source examples/wanvideo/model_training/setup_env.sh 8
 examples/wanvideo/model_training/
 ├── setup_env.sh                    # 共享环境配置脚本 / Shared env setup
 ├── accelerate_config_fsdp2.yaml    # 共享 FSDP2 配置 / Shared FSDP2 config
+├── multi_nodes_training.sh                   # 多机训练启动脚本 / Multi-node launcher
 ├── train.py
 ├── full/                           # 全参数训练脚本 / Full-parameter training
 │   ├── Wan2.1-T2V-1.3B.sh
@@ -525,7 +526,126 @@ Wan2.2-A14B requires two-stage training: first train the high-noise model (times
 bash examples/wanvideo/model_training/full/Wan2.2-T2V-A14B.sh
 ```
 
-### 7.5 自定义训练脚本 / Custom Training Script
+### 7.5 多机多卡训练 / Multi-node Multi-GPU Training
+
+**中文**
+
+训练脚本已内置多机多卡支持，通过环境变量 `NNODES`、`NODE_RANK`、`MASTER_ADDR`、`MASTER_PORT` 控制单机/多机模式，无需修改脚本内容。
+
+使用 `multi_nodes_training.sh` 可一键启动多节点训练：
+
+```bash
+bash examples/wanvideo/model_training/multi_nodes_training.sh
+```
+
+**English**
+
+Training scripts have built-in multi-node support via environment variables `NNODES`, `NODE_RANK`, `MASTER_ADDR`, `MASTER_PORT`. No script modification needed.
+
+Use `multi_nodes_training.sh` to launch multi-node training with a single command:
+
+```bash
+bash examples/wanvideo/model_training/multi_nodes_training.sh
+```
+
+#### 配置 multi_nodes_training.sh / Configuration
+
+**中文**
+
+打开 `multi_nodes_training.sh`，修改配置区：
+
+```bash
+# 指定要运行的训练脚本
+SCRIPT_PATH=".../full/Wan2.1-T2V-14B.sh"
+
+MASTER_PORT=58888
+WORKDIR="<WORKSPACE>/DiffSynth-Studio"
+
+# 节点列表，格式: IP:SSH用户:SSH端口:容器名
+# 第一行是主节点（本地执行），后续行是远程节点（通过 SSH + docker exec）
+NODES=(
+  "<PRIMARY_NODE_IP>:::"                                    # 主节点：本地容器，SSH 字段留空
+  "<REMOTE_NODE_IP>:<SSH_USER>:22:diffstudio-studio"        # 远程节点：SSH用户:端口:容器名
+)
+```
+
+每个字段含义：
+
+| 字段 | 主节点示例 | 远程节点示例 | 说明 |
+|------|-----------|-------------|------|
+| IP | `<PRIMARY_NODE_IP>` | `<REMOTE_NODE_IP>` | 节点间可互通的 IP |
+| SSH 用户 | （留空） | `<SSH_USER>` | 远程宿主机 SSH 用户名 |
+| SSH 端口 | （留空） | `22` | 远程宿主机 SSH 端口 |
+| 容器名 | （留空） | `diffstudio-studio` | 远程宿主机上的容器名称 |
+
+增加更多节点只需在 `NODES` 数组中追加一行即可。
+
+**English**
+
+Edit the configuration section in `multi_nodes_training.sh`:
+
+```bash
+# Training script to run
+SCRIPT_PATH=".../full/Wan2.1-T2V-14B.sh"
+
+MASTER_PORT=58888
+WORKDIR="<WORKSPACE>/DiffSynth-Studio"
+
+# Node list, format: IP:SSH_USER:SSH_PORT:CONTAINER_NAME
+# First line = primary node (local), subsequent lines = remote nodes (via SSH + docker exec)
+NODES=(
+  "<PRIMARY_NODE_IP>:::"                                    # Primary: local container, SSH fields empty
+  "<REMOTE_NODE_IP>:<SSH_USER>:22:diffstudio-studio"        # Remote: SSH user:port:container name
+)
+```
+
+Add more nodes by appending lines to the `NODES` array.
+
+#### 前提条件 / Prerequisites
+
+**中文**
+
+1. 所有容器使用 `--network=host` 启动，容器间 IP 可互通
+2. 主节点可通过 SSH（免密）登录到远程宿主机
+3. 所有节点上的代码、数据集、模型文件路径一致
+4. `multi_nodes_training.sh` 在主节点容器内执行
+
+**English**
+
+1. All containers started with `--network=host`, containers can reach each other by IP
+2. Primary node can SSH (passwordless) to remote hosts
+3. Code, dataset, and model paths are identical across all nodes
+4. Run `multi_nodes_training.sh` from the primary node container
+
+#### 工作原理 / How It Works
+
+**中文**
+
+- **主节点 (RANK=0)**：直接在本地容器内启动训练脚本
+- **远程节点 (RANK≥1)**：通过 `ssh → docker exec` 在远程容器内启动训练脚本
+- 所有节点自动传递 `NNODES`（节点数）、`NODE_RANK`（节点编号）、`MASTER_ADDR`（主节点 IP）、`MASTER_PORT` 环境变量
+- 训练脚本根据 `NNODES` 自动配置 accelerate 的 `--num_machines`、`--num_processes`（= NNODES × NUM_GPUS_PER_NODE）等参数
+- FSDP2 模式下自动禁用 `ce_comm`（不支持 HSDP），回退到标准 MCCL
+- Ctrl+C 会自动清理所有节点的训练进程
+
+**English**
+
+- **Primary node (RANK=0)**: Launches training script locally
+- **Remote nodes (RANK≥1)**: Launches via `ssh → docker exec` into remote containers
+- All nodes receive `NNODES`, `NODE_RANK`, `MASTER_ADDR`, `MASTER_PORT` environment variables
+- Training scripts auto-configure accelerate's `--num_machines`, `--num_processes` (= NNODES × NUM_GPUS_PER_NODE), etc.
+- In FSDP2 mode, `ce_comm` is automatically disabled (not HSDP-compatible), falling back to standard MCCL
+- Ctrl+C automatically cleans up training processes on all nodes
+
+#### 单机训练无需 multi_nodes_training.sh / Single-node Training
+
+单机训练直接运行训练脚本即可，`NNODES` 默认为 1，所有多机参数自动使用默认值：
+
+```bash
+bash examples/wanvideo/model_training/full/Wan2.1-T2V-14B.sh
+```
+
+### 7.6 自定义训练脚本 / Custom Training Script
 
 ```bash
 source examples/wanvideo/model_training/setup_env.sh 8
