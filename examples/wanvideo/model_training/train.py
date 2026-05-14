@@ -1,4 +1,4 @@
-import torch, os, argparse, accelerate, warnings
+import torch, os, argparse, accelerate, warnings, time
 import sys
 sys.path.insert(0, "DiffSynth-Studio-musa-patch")
 
@@ -10,6 +10,29 @@ from diffsynth.pipelines.wan_video import WanVideoPipeline, ModelConfig
 from diffsynth.diffusion import *
 
 os.environ["TOKENIZERS_PARALLELISM"] = "false"
+
+
+class _DummyTokenizer:
+    """Minimal tokenizer stub that returns random token IDs + attention mask.
+    Used when --skip_pretrained_weights is set and no --tokenizer_path is given,
+    so the training loop can run without downloading any model files."""
+
+    def __init__(self, vocab_size=256384, seq_len=512):
+        self.vocab_size = vocab_size
+        self.seq_len = seq_len
+
+    def __call__(self, texts, return_mask=False, **kwargs):
+        if isinstance(texts, str):
+            texts = [texts]
+        batch = len(texts)
+        ids = torch.randint(1, self.vocab_size, (batch, self.seq_len))
+        mask = torch.ones(batch, self.seq_len, dtype=torch.long)
+        # Mark first token as BOS-like (id=1) for realism
+        ids[:, 0] = 1
+        if return_mask:
+            return ids, mask
+        return ids
+
 
 class WanTrainingModule(DiffusionTrainingModule):
     def __init__(
@@ -30,6 +53,8 @@ class WanTrainingModule(DiffusionTrainingModule):
         min_timestep_boundary=0.0,
         batch_size=1,
         recompute_num_layers=None,
+        skip_pretrained_weights=False,
+        model_arch="1.3b",
     ):
         super().__init__()
         # Warning
@@ -38,12 +63,136 @@ class WanTrainingModule(DiffusionTrainingModule):
             use_gradient_checkpointing = True
 
         self.batch_size = batch_size
-        
+
         # Load models
-        model_configs = self.parse_model_configs(model_paths, model_id_with_origin_paths, fp8_models=fp8_models, offload_models=offload_models, device=device)
-        tokenizer_config = ModelConfig(tokenizer_path) if tokenizer_path is not None else ModelConfig(os.path.join(os.path.dirname(model_configs[-1].path), "google/umt5-xxl/"))
-        audio_processor_config = self.parse_path_or_model_id(audio_processor_path)
-        self.pipe = WanVideoPipeline.from_pretrained(torch_dtype=torch.bfloat16, device=device, model_configs=model_configs, tokenizer_config=tokenizer_config, audio_processor_config=audio_processor_config)
+        if skip_pretrained_weights:
+            # Architecture configs extracted from diffsynth/configs/model_configs.py
+            # Each entry: (dit_kwargs, needs_image_encoder, vae_class_override)
+            _WAN_DIT_ARCHS = {
+                # Wan2.1-T2V-1.3B
+                "1.3b": dict(dim=1536, ffn_dim=8960, freq_dim=256, text_dim=4096,
+                             out_dim=16, num_heads=12, num_layers=30, eps=1e-06,
+                             has_image_input=False, patch_size=[1, 2, 2], in_dim=16),
+                # Wan2.1-T2V-14B
+                "14b": dict(dim=5120, ffn_dim=13824, freq_dim=256, text_dim=4096,
+                            out_dim=16, num_heads=40, num_layers=40, eps=1e-06,
+                            has_image_input=False, patch_size=[1, 2, 2], in_dim=16),
+                # Wan2.1-I2V-14B-480P / Wan2.1-I2V-14B-720P
+                "14b-i2v": dict(dim=5120, ffn_dim=13824, freq_dim=256, text_dim=4096,
+                                out_dim=16, num_heads=40, num_layers=40, eps=1e-06,
+                                has_image_input=True, patch_size=[1, 2, 2], in_dim=36),
+                # Wan2.1-Fun-1.3B-InP
+                "1.3b-fun-inp": dict(dim=1536, ffn_dim=8960, freq_dim=256, text_dim=4096,
+                                     out_dim=16, num_heads=12, num_layers=30, eps=1e-06,
+                                     has_image_input=True, patch_size=[1, 2, 2], in_dim=36),
+                # Wan2.1-Fun-1.3B-Control
+                "1.3b-fun-ctrl": dict(dim=1536, ffn_dim=8960, freq_dim=256, text_dim=4096,
+                                      out_dim=16, num_heads=12, num_layers=30, eps=1e-06,
+                                      has_image_input=True, patch_size=[1, 2, 2], in_dim=48),
+                # Wan2.1-Fun-14B-InP
+                "14b-fun-inp": dict(dim=5120, ffn_dim=13824, freq_dim=256, text_dim=4096,
+                                    out_dim=16, num_heads=40, num_layers=40, eps=1e-06,
+                                    has_image_input=True, patch_size=[1, 2, 2], in_dim=36),
+                # Wan2.1-Fun-14B-Control
+                "14b-fun-ctrl": dict(dim=5120, ffn_dim=13824, freq_dim=256, text_dim=4096,
+                                     out_dim=16, num_heads=40, num_layers=40, eps=1e-06,
+                                     has_image_input=True, patch_size=[1, 2, 2], in_dim=48),
+                # Wan2.1-Fun-V1.1-1.3B-InP
+                "1.3b-fun-v1.1-inp": dict(dim=1536, ffn_dim=8960, freq_dim=256, text_dim=4096,
+                                           out_dim=16, num_heads=12, num_layers=30, eps=1e-06,
+                                           has_image_input=True, patch_size=[1, 2, 2], in_dim=36),
+                # Wan2.1-Fun-V1.1-1.3B-Control
+                "1.3b-fun-v1.1-ctrl": dict(dim=1536, ffn_dim=8960, freq_dim=256, text_dim=4096,
+                                           out_dim=16, num_heads=12, num_layers=30, eps=1e-06,
+                                           has_image_input=True, patch_size=[1, 2, 2], in_dim=48,
+                                           has_ref_conv=True),
+                # Wan2.1-Fun-V1.1-1.3B-Control-Camera
+                "1.3b-fun-v1.1-cam": dict(dim=1536, ffn_dim=8960, freq_dim=256, text_dim=4096,
+                                          out_dim=16, num_heads=12, num_layers=30, eps=1e-06,
+                                          has_image_input=True, patch_size=[1, 2, 2], in_dim=32,
+                                          has_ref_conv=False, add_control_adapter=True, in_dim_control_adapter=24),
+                # Wan2.1-Fun-V1.1-14B-InP / Wan2.2-Animate-14B
+                "14b-fun-v1.1-inp": dict(dim=5120, ffn_dim=13824, freq_dim=256, text_dim=4096,
+                                         out_dim=16, num_heads=40, num_layers=40, eps=1e-06,
+                                         has_image_input=True, patch_size=[1, 2, 2], in_dim=36),
+                # Wan2.1-Fun-V1.1-14B-Control
+                "14b-fun-v1.1-ctrl": dict(dim=5120, ffn_dim=13824, freq_dim=256, text_dim=4096,
+                                          out_dim=16, num_heads=40, num_layers=40, eps=1e-06,
+                                          has_image_input=True, patch_size=[1, 2, 2], in_dim=48,
+                                          has_ref_conv=True),
+                # Wan2.1-Fun-V1.1-14B-Control-Camera
+                "14b-fun-v1.1-cam": dict(dim=5120, ffn_dim=13824, freq_dim=256, text_dim=4096,
+                                         out_dim=16, num_heads=40, num_layers=40, eps=1e-06,
+                                         has_image_input=True, patch_size=[1, 2, 2], in_dim=32,
+                                         has_ref_conv=False, add_control_adapter=True, in_dim_control_adapter=24),
+                # Wan2.1-FLF2V-14B-720P
+                "14b-flf2v": dict(dim=5120, ffn_dim=13824, freq_dim=256, text_dim=4096,
+                                  out_dim=16, num_heads=40, num_layers=40, eps=1e-06,
+                                  has_image_input=True, patch_size=[1, 2, 2], in_dim=36,
+                                  has_image_pos_emb=True),
+                # Wan2.2-T2V-A14B / Wan2.2-T2V-A14B (same arch as 14b)
+                "14b-wan2.2": dict(dim=5120, ffn_dim=13824, freq_dim=256, text_dim=4096,
+                                   out_dim=16, num_heads=40, num_layers=40, eps=1e-06,
+                                   has_image_input=False, patch_size=[1, 2, 2], in_dim=16),
+                # Wan2.2-I2V-A14B
+                "14b-i2v-wan2.2": dict(dim=5120, ffn_dim=13824, freq_dim=256, text_dim=4096,
+                                       out_dim=16, num_heads=40, num_layers=40, eps=1e-06,
+                                       has_image_input=False, patch_size=[1, 2, 2], in_dim=36,
+                                       require_clip_embedding=False),
+                # Wan2.2-Fun-A14B-Control
+                "14b-fun-wan2.2-ctrl": dict(dim=5120, ffn_dim=13824, freq_dim=256, text_dim=4096,
+                                            out_dim=16, num_heads=40, num_layers=40, eps=1e-06,
+                                            has_image_input=False, patch_size=[1, 2, 2], in_dim=52,
+                                            has_ref_conv=True, require_clip_embedding=False),
+                # Wan2.2-Fun-A14B-Control-Camera
+                "14b-fun-wan2.2-cam": dict(dim=5120, ffn_dim=13824, freq_dim=256, text_dim=4096,
+                                           out_dim=16, num_heads=40, num_layers=40, eps=1e-06,
+                                           has_image_input=False, patch_size=[1, 2, 2], in_dim=36,
+                                           has_ref_conv=False, add_control_adapter=True,
+                                           in_dim_control_adapter=24, require_clip_embedding=False),
+                # Wan2.2-TI2V-5B
+                "5b-ti2v": dict(dim=3072, ffn_dim=14336, freq_dim=256, text_dim=4096,
+                                out_dim=48, num_heads=24, num_layers=30, eps=1e-06,
+                                has_image_input=False, patch_size=[1, 2, 2], in_dim=48,
+                                seperated_timestep=True, require_clip_embedding=False,
+                                require_vae_embedding=False, fuse_vae_embedding_in_latents=True),
+            }
+            dit_kwargs = _WAN_DIT_ARCHS.get(model_arch)
+            if dit_kwargs is None:
+                raise ValueError(f"Unknown model_arch '{model_arch}'. Choose from: {sorted(_WAN_DIT_ARCHS.keys())}")
+
+            has_image_input = dit_kwargs.get("has_image_input", False)
+
+            print(f"[Skip Pretrained Weights] Initializing '{model_arch}' models with random weights")
+            self.pipe = WanVideoPipeline(device=device, torch_dtype=torch.bfloat16)
+            from diffsynth.models.wan_video_dit import WanModel as WanDiT
+            from diffsynth.models.wan_video_text_encoder import WanTextEncoder
+            from diffsynth.models.wan_video_vae import WanVideoVAE, WanVideoVAE38
+            self.pipe.dit = WanDiT(**dit_kwargs).to(dtype=torch.bfloat16, device=device)
+            self.pipe.text_encoder = WanTextEncoder().to(dtype=torch.bfloat16, device=device)
+            # Wan2.2-TI2V-5B uses WanVideoVAE38
+            if "ti2v" in model_arch:
+                self.pipe.vae = WanVideoVAE38().to(dtype=torch.bfloat16, device=device)
+            else:
+                self.pipe.vae = WanVideoVAE().to(dtype=torch.bfloat16, device=device)
+            # I2V models need image_encoder
+            if has_image_input:
+                from diffsynth.models.wan_video_image_encoder import WanImageEncoder
+                self.pipe.image_encoder = WanImageEncoder().to(dtype=torch.bfloat16, device=device)
+            # Tokenizer: use --tokenizer_path if provided, otherwise a minimal stub
+            if tokenizer_path is not None:
+                from diffsynth.models.wan_video_text_encoder import HuggingfaceTokenizer
+                self.pipe.tokenizer = HuggingfaceTokenizer(name=tokenizer_path, seq_len=512, clean='whitespace')
+            else:
+                print("[Skip Pretrained Weights] No --tokenizer_path provided; using dummy tokenizer")
+                self.pipe.tokenizer = _DummyTokenizer()
+            self.pipe.height_division_factor = self.pipe.vae.upsampling_factor * 2
+            self.pipe.width_division_factor = self.pipe.vae.upsampling_factor * 2
+        else:
+            model_configs = self.parse_model_configs(model_paths, model_id_with_origin_paths, fp8_models=fp8_models, offload_models=offload_models, device=device)
+            tokenizer_config = ModelConfig(tokenizer_path) if tokenizer_path is not None else ModelConfig(os.path.join(os.path.dirname(model_configs[-1].path), "google/umt5-xxl/"))
+            audio_processor_config = self.parse_path_or_model_id(audio_processor_path)
+            self.pipe = WanVideoPipeline.from_pretrained(torch_dtype=torch.bfloat16, device=device, model_configs=model_configs, tokenizer_config=tokenizer_config, audio_processor_config=audio_processor_config)
         self.pipe = self.split_pipeline_units(task, self.pipe, trainable_models, lora_base_model)
         
         
@@ -329,6 +478,7 @@ class WanTrainingModule(DiffusionTrainingModule):
         }
 
         # DiT forward
+        self._dit_fwd_start_time = time.time()
         noise_pred = self.pipe.model_fn(**models, **batch_inputs)
 
         return {
@@ -393,15 +543,19 @@ class WanTrainingModule(DiffusionTrainingModule):
             first_frames = [video[0] for video in videos_list]
 
         # ========== Step 1: VAE Encode ==========
+        self._vae_fwd_start_time = time.time()
         with torch.no_grad():
             vae_outputs = self.step_vae_encode(videos_list, vae, tiled=False, first_frames=first_frames)
             latents = vae_outputs["latents"]
             num_frames = vae_outputs["num_frames"]
             y = vae_outputs.get("y", None)
+        self._vae_fwd_time = time.time() - self._vae_fwd_start_time
 
         # ========== Step 2: Text Encode ==========
+        self._text_enc_fwd_start_time = time.time()
         with torch.no_grad():
             context = self.step_text_encode(prompts, text_encoder)
+        self._text_enc_fwd_time = time.time() - self._text_enc_fwd_start_time
 
         # ========== Step 2b: Image Encode (I2V only) ==========
         clip_feature = None
@@ -501,43 +655,56 @@ class WanTrainingModule(DiffusionTrainingModule):
             return self._get_single_sample_inputs(data)
 
     def forward(self, data, inputs=None, vae=None, text_encoder=None, image_encoder=None):
-        """Main forward method with clear pipeline.
+        # Cache mode: vae/text_encoder are None, pre-computed data is passed via inputs
+        if inputs is None:
+            assert vae is not None, "VAE model is required"
+            assert text_encoder is not None, "Text encoder model is required"
 
-        Pipeline Steps:
-        1. VAE Encode   - videos -> latents (+ optional y for I2V)
-        2. Text Encode  - prompts -> context embeddings
-        2b. Image Encode - first frames -> CLIP features (optional, I2V only)
-        3. DiT Forward  - noisy latents + context -> noise prediction
-        4. Loss Compute - prediction vs target
+        # ========== Data Process: pipeline units only (VAE + text encoder), no DiT ==========
+        if self.task.endswith(":data_process"):
+            if getattr(self.pipe, 'text_encoder', None) is None:
+                self.pipe.text_encoder = text_encoder
+            if image_encoder is not None and getattr(self.pipe, 'image_encoder', None) is None:
+                self.pipe.image_encoder = image_encoder
 
-        Args:
-            data: Raw data dict
-            inputs: Pre-computed inputs tuple (optional)
-            vae: VAE model (required)
-            text_encoder: Text encoder model (required)
-            image_encoder: Image encoder model (optional, None for T2V mode)
+            # Sync pipe.device to where models actually live so pipeline units
+            # move tokens/inputs to the correct device.
+            self.pipe.device = next(text_encoder.parameters()).device
 
-        Returns:
-            Tensor: Scalar loss value
-        """
-        assert vae is not None, "VAE model is required"
-        assert text_encoder is not None, "Text encoder model is required"
+            inputs = self._get_single_sample_inputs(data)
+            inputs = self.transfer_data_to_device(inputs, self.pipe.device, self.pipe.torch_dtype)
+            for unit in self.pipe.units:
+                inputs = self.pipe.unit_runner(unit, self.pipe, *inputs)
+            return inputs
 
         if inputs is None:
             inputs = self.get_pipeline_inputs(data)
 
         inputs_shared, inputs_posi, inputs_nega = inputs
 
-        # ========== Batch Mode: Step-by-step pipeline ==========
+        # Inject training config for cache mode (.pth lacks these keys)
+        inputs_shared.setdefault("cfg_scale", 1)
+        inputs_shared.setdefault("cfg_merge", False)
+        inputs_shared.setdefault("tiled", False)
+        inputs_shared.setdefault("vace_scale", 1)
+        inputs_shared.setdefault("rand_device", self.pipe.device)
+        inputs_shared.setdefault("max_timestep_boundary", self.max_timestep_boundary)
+        inputs_shared.setdefault("min_timestep_boundary", self.min_timestep_boundary)
+        inputs_shared.setdefault("use_gradient_checkpointing", self.use_gradient_checkpointing)
+        inputs_shared.setdefault("use_gradient_checkpointing_offload", self.use_gradient_checkpointing_offload)
+        inputs_shared.setdefault("recompute_num_layers", self.recompute_num_layers)
+
+        # Initialize timing defaults (cache mode may skip VAE/text encoder)
+        self._vae_fwd_time = 0.0
+        self._text_enc_fwd_time = 0.0
+        self._dit_fwd_start_time = time.time()
+
+        # ========== Training: full pipeline with DiT ==========
         if inputs_shared.get("_is_batched", False):
             batch_data = inputs_shared["_batched_data"]
             loss = self.batch_forward(batch_data, vae=vae, text_encoder=text_encoder, image_encoder=image_encoder)
             return loss
-
-        # ========== Single-Sample Mode: Use pipeline units ==========
         else:
-            # For single-sample mode, temporarily restore text_encoder and
-            # image_encoder on pipe so that pipeline units can use them.
             _restore_text_encoder = False
             if text_encoder is not None and getattr(self.pipe, 'text_encoder', None) is None:
                 self.pipe.text_encoder = text_encoder
@@ -549,12 +716,28 @@ class WanTrainingModule(DiffusionTrainingModule):
                 _restore_image_encoder = True
 
             inputs = (inputs_shared, inputs_posi, inputs_nega)
+            _t0 = time.time()
             inputs = self.transfer_data_to_device(inputs, self.pipe.device, self.pipe.torch_dtype)
-            for unit in self.pipe.units:
-                inputs = self.pipe.unit_runner(unit, self.pipe, *inputs)
-            loss = self.task_to_loss[self.task](self.pipe, *inputs)
+            self._transfer_time = time.time() - _t0
 
-            # Remove restored models from pipe after processing (they are managed separately)
+            _t1 = time.time()
+            for unit in self.pipe.units:
+                unit_name = unit.__class__.__name__
+                if "InputVideoEmbedder" in unit_name or "ImageEmbedderVAE" in unit_name:
+                    self._vae_fwd_start_time = time.time()
+                elif "PromptEmbedder" in unit_name:
+                    self._text_enc_fwd_start_time = time.time()
+                inputs = self.pipe.unit_runner(unit, self.pipe, *inputs)
+                if "InputVideoEmbedder" in unit_name or "ImageEmbedderVAE" in unit_name:
+                    self._vae_fwd_time = time.time() - self._vae_fwd_start_time
+                elif "PromptEmbedder" in unit_name:
+                    self._text_enc_fwd_time = time.time() - self._text_enc_fwd_start_time
+            self._units_time = time.time() - _t1
+
+            self._dit_fwd_start_time = time.time()
+            loss = self.task_to_loss[self.task](self.pipe, *inputs)
+            self._loss_time = time.time() - self._dit_fwd_start_time
+
             if _restore_text_encoder:
                 self.pipe.text_encoder = None
             if _restore_image_encoder:
@@ -571,6 +754,14 @@ def wan_parser():
     parser.add_argument("--audio_processor_path", type=str, default=None, help="Path to the audio processor. If provided, the processor will be used for Wan2.2-S2V model.")
     parser.add_argument("--max_timestep_boundary", type=float, default=1.0, help="Max timestep boundary (for mixed models, e.g., Wan-AI/Wan2.2-I2V-A14B).")
     parser.add_argument("--min_timestep_boundary", type=float, default=0.0, help="Min timestep boundary (for mixed models, e.g., Wan-AI/Wan2.2-I2V-A14B).")
+    parser.add_argument("--skip_pretrained_weights", default=False, action="store_true", help="Skip loading pretrained weights and use randomly initialized models (for benchmarking training performance without downloading models).")
+    parser.add_argument("--model_arch", type=str, default="1.3b",
+                        help="Model architecture to use with --skip_pretrained_weights. "
+                             "Options: 1.3b, 14b, 14b-i2v, 1.3b-fun-inp, 1.3b-fun-ctrl, "
+                             "14b-fun-inp, 14b-fun-ctrl, 1.3b-fun-v1.1-inp, 1.3b-fun-v1.1-ctrl, "
+                             "1.3b-fun-v1.1-cam, 14b-fun-v1.1-inp, 14b-fun-v1.1-ctrl, 14b-fun-v1.1-cam, "
+                             "14b-flf2v, 14b-wan2.2, 14b-i2v-wan2.2, 14b-fun-wan2.2-ctrl, "
+                             "14b-fun-wan2.2-cam, 5b-ti2v")
     parser.add_argument("--initialize_model_on_cpu", default=False, action="store_true", help="Whether to initialize models on CPU.")
     parser.add_argument("--batch_size", type=int, default=1,
                           help="Batch size per GPU. WARNING: Video training needs huge VRAM!")
@@ -586,6 +777,8 @@ def wan_parser():
                           help="Max gradient norm for clipping. None = no clipping.")
     parser.add_argument("--seed", type=int, default=42,
                           help="Random seed for reproducibility.")
+    parser.add_argument("--reshard_grad_accumulation", default=False, action="store_true",
+                          help="Use set_requires_all_reduce instead of set_requires_gradient_sync in Accelerator.no_sync (for FSDP2).")
     return parser
 
 
@@ -689,6 +882,8 @@ if __name__ == "__main__":
         min_timestep_boundary=args.min_timestep_boundary,
         batch_size=args.batch_size,
         recompute_num_layers=args.recompute_num_layers,
+        skip_pretrained_weights=args.skip_pretrained_weights,
+        model_arch=args.model_arch,
     )
     model_logger = ModelLogger(
         args.output_path,
@@ -698,9 +893,9 @@ if __name__ == "__main__":
     from diffsynth.diffusion import runner
 
     launcher_map = {
-        "sft:data_process": launch_data_process_task,
-        "direct_distill:data_process": launch_data_process_task,
-        "sft": runner.launch_training_task,  # Use patched version from runner
+        "sft:data_process": runner.launch_data_process_task,
+        "direct_distill:data_process": runner.launch_data_process_task,
+        "sft": runner.launch_training_task,
         "sft:train": runner.launch_training_task,
         "direct_distill": runner.launch_training_task,
         "direct_distill:train": runner.launch_training_task,

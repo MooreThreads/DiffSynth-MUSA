@@ -1,7 +1,21 @@
 import random
+import torch
 import diffsynth
 
 MAX_RETRY = 10
+
+
+def _move_to_device(data, device):
+    """Recursively move all tensors in a nested structure to device."""
+    if isinstance(data, torch.Tensor):
+        return data.to(device, non_blocking=True)
+    elif isinstance(data, dict):
+        return {k: _move_to_device(v, device) for k, v in data.items()}
+    elif isinstance(data, (list, tuple)):
+        moved = [_move_to_device(v, device) for v in data]
+        return type(data)(moved)
+    return data
+
 
 def getitem_patched(self, data_id):
     current_idx = data_id
@@ -11,7 +25,9 @@ def getitem_patched(self, data_id):
         try:
             if self.load_from_cache:
                 data = self.cached_data[current_idx % len(self.cached_data)]
-                data = self.cached_data_operator(data)
+                # If cache_map_location is set (e.g. GPU), load .pth directly to that device
+                map_loc = getattr(self, 'cache_map_location', 'cpu')
+                data = torch.load(data, map_location=map_loc, weights_only=False)
             else:
                 data = self.data[current_idx % len(self.data)].copy()
                 for key in self.data_file_keys:
@@ -29,8 +45,9 @@ def getitem_patched(self, data_id):
             else:
                 raise RuntimeError(f"[DataLoader] Failed to load data after {MAX_RETRY + 1} attempts. Last error: {e}") from e
 
+
 def apply_unified_dataset():
-    """Patch UnifiedDataset.__getitem__ to handle errors gracefully."""
+    """Patch UnifiedDataset.__getitem__ to handle errors gracefully and support GPU cache loading."""
     diffsynth.core.data.unified_dataset.UnifiedDataset.__getitem__ = getitem_patched
-    
+
 apply_unified_dataset()

@@ -8,8 +8,8 @@ set -e
 # ============================================================
 # 配置区（按需修改）
 # ============================================================
-SCRIPT_PATH="<WORKSPACE>/DiffSynth-Studio/DiffSynth-Studio-musa-patch/examples/wanvideo/model_training/full/Wan2.1-T2V-1.3B_disney.sh"
-MASTER_PORT=58888
+SCRIPT_PATH="<WORKSPACE>/DiffSynth-Studio/DiffSynth-Studio-musa-patch/examples/wanvideo/model_training/full/Wan2.2-TI2V-5B.sh"
+MASTER_PORT=58889
 WORKDIR="<WORKSPACE>/DiffSynth-Studio"
 
 # 节点列表: IP:SSH用户:SSH端口:容器名

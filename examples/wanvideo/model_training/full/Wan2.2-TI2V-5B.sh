@@ -8,17 +8,11 @@ PROJECT_ROOT="$(cd "${SCRIPT_DIR}/../../../../.." && pwd)"
 NUM_GPUS_PER_NODE=8
 source "${SCRIPT_DIR}/../setup_env.sh" "${NUM_GPUS_PER_NODE}"
 
-# 多机时关闭 ce_comm（不支持 HSDP 跨节点通信），回退到标准 MCCL
-if [ "${NNODES:-1}" -gt 1 ]; then
-  export TORCH_MUSA_FSDP2_ENABLE_CE_COMM=0
-  echo "[Info] Multi-node detected (NNODES=${NNODES}), disabled ce_comm for HSDP"
-fi
-
 # ============================================================
 # Dataset Configuration
 # ============================================================
-DATASET_NAME="/path/to/datasets/demo_video_dataset/videos"
-DATASET_META_NAME="/path/to/datasets/demo_video_dataset/metadata.csv"
+DATASET_NAME="/path/to/datasets/OpenVidHD/videos"
+DATASET_META_NAME="/path/to/datasets/OpenVidHD/metadata.csv"
 
 echo "=============================================="
 echo "Dataset Configuration"
@@ -43,14 +37,16 @@ python -m accelerate.commands.accelerate_cli launch \
   --main_process_ip "${MASTER_ADDR}" \
   --main_process_port "${MASTER_PORT}" \
   --mixed_precision="bf16" \
+  --parallelism_config_dp_replicate_size "${NNODES}" \
+  --parallelism_config_dp_shard_size "${NUM_GPUS_PER_NODE}" \
   "${PROJECT_ROOT}/DiffSynth-Studio-musa-patch/examples/wanvideo/model_training/train.py" \
   --dataset_base_path "$DATASET_NAME" \
   --dataset_metadata_path "$DATASET_META_NAME" \
-  --height 480 \
-  --width 832 \
-  --num_frames 49 \
+  --height 352 \
+  --width 640 \
+  --num_frames 33 \
   --dataset_repeat 100 \
-  --gradient_accumulation_steps 4 \
+  --gradient_accumulation_steps 1 \
   --model_id_with_origin_paths "/path/to/models/Wan2.2-TI2V-5B:diffusion_pytorch_model*.safetensors,/path/to/models/Wan2.2-TI2V-5B:models_t5_umt5-xxl-enc-bf16.pth,/path/to/models/Wan2.2-TI2V-5B:Wan2.2_VAE.pth" \
   --learning_rate 1e-5 \
   --num_epochs 2 \
@@ -59,8 +55,9 @@ python -m accelerate.commands.accelerate_cli launch \
   --trainable_models "dit" \
   --save_steps 100 \
   --initialize_model_on_cpu \
-  --batch_size 1 \
-  --recompute_num_layers 4 \
+  --batch_size 2 \
+  --dataset_num_workers 4 \
+  --recompute_num_layers 0 \
   --extra_inputs "input_image" \
   "$@"
 

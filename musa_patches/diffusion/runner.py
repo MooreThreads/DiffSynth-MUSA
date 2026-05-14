@@ -3,6 +3,7 @@ import random
 import numpy as np
 from PIL import Image
 from ..fsdp import shard_text_encoder_fsdp2, shard_image_encoder_fsdp2
+from ..fsdp.accelerator_no_sync import patch_accelerator_no_sync
 import os
 import time
 from tqdm import tqdm
@@ -45,6 +46,13 @@ def video_collate_fn(batch):
 
     return collated
 
+def _synchronize_if_needed(accelerator):
+    """Synchronize GPU to get accurate timing for async operations."""
+    if _IS_MUSA:
+        torch.musa.synchronize()
+    else:
+        torch.cuda.synchronize()
+
 def launch_training_task_patched(
     accelerator,
     dataset,
@@ -65,6 +73,11 @@ def launch_training_task_patched(
         num_workers = args.dataset_num_workers
         save_steps = args.save_steps
         num_epochs = args.num_epochs
+
+    # Apply no_sync patch conditionally based on --reshard_grad_accumulation
+    if args is not None and getattr(args, 'reshard_grad_accumulation', False):
+        print("[Patch] Applying Accelerator.no_sync patch (set_requires_all_reduce)")
+        patch_accelerator_no_sync()
 
     # Use FusedAdamW on MUSA / fused AdamW on CUDA for better performance
     if _IS_MUSA:
@@ -111,8 +124,21 @@ def launch_training_task_patched(
         worker_init_fn = _seed_worker
 
     batch_size = getattr(args, 'batch_size', 1) if args is not None else 1
+
+    # Cache mode: load .pth directly to GPU, no multi-process workers needed
+    if dataset.load_from_cache:
+        dataset.cache_map_location = accelerator.device
+        num_workers = 0  # GPU tensors can't be shared across DataLoader worker processes
+        print(f"[CacheMode] Loading .pth directly to {accelerator.device}, num_workers=0")
+
     dl_kwargs = dict(shuffle=True, num_workers=num_workers, generator=g, worker_init_fn=worker_init_fn)
-    if batch_size > 1:
+    if dataset.load_from_cache:
+        # Cache data is a tuple, not a dict — must use simple collate
+        dataloader = torch.utils.data.DataLoader(
+            dataset, collate_fn=lambda x: x[0], **dl_kwargs
+        )
+        print(f"[CacheMode] Using simple collate for cached tuple data")
+    elif batch_size > 1:
         dataloader = torch.utils.data.DataLoader(
             dataset, batch_size=batch_size, collate_fn=video_collate_fn, **dl_kwargs
         )
@@ -122,53 +148,72 @@ def launch_training_task_patched(
             dataset, collate_fn=lambda x: x[0], **dl_kwargs
         )
     
-    vae = torch.compile(model.pipe.vae)
-    model.pipe.vae_model_z_dim = model.pipe.vae.model.z_dim
-    model.pipe.vae_upsampling_factor = model.pipe.vae.upsampling_factor
-
-    del model.pipe.vae
-
-    text_encoder = torch.compile(model.pipe.text_encoder.to(accelerator.device))
-    del model.pipe.text_encoder
-
-    # Apply FSDP2 sharding to text_encoder if device_mesh is provided
-    # This shards the text_encoder across GPUs to save memory (~11GB -> ~1.4GB per GPU)
     device_mesh = getattr(args, 'device_mesh', None) if args is not None else None
-    if device_mesh is not None:
-        print(f"[Info] Applying FSDP2 sharding to text_encoder...")
-        text_encoder = shard_text_encoder_fsdp2(
-            text_encoder,
-            mesh=device_mesh,
-            param_dtype=torch.bfloat16
-        )
 
-    # Optionally handle image_encoder for I2V training
-    # image_encoder is separated from pipe, FSDP2 sharded, and passed to model.forward()
-    # If the model doesn't use image_encoder (T2V mode), this will be None
-    image_encoder = None
-    if hasattr(model.pipe, 'image_encoder') and model.pipe.image_encoder is not None:
-        print(f"[Info] Separating image_encoder from pipe for I2V training...")
-        image_encoder = torch.compile(model.pipe.image_encoder.to(accelerator.device))
-        del model.pipe.image_encoder
-        model.pipe.image_encoder = None  # Ensure pipe no longer references it
+    # Cache mode: latents/context are pre-computed, skip VAE/text_encoder/image_encoder
+    if dataset.load_from_cache:
+        print("[CacheMode] Skipping VAE/text_encoder/image_encoder (using pre-computed data)")
+        vae = None
+        text_encoder = None
+        image_encoder = None
+        # Save VAE metadata needed by DiT forward before deleting
+        model.pipe.vae_model_z_dim = model.pipe.vae.model.z_dim
+        model.pipe.vae_upsampling_factor = model.pipe.vae.upsampling_factor
+        del model.pipe.vae
+        model.pipe.vae = None
+        if hasattr(model.pipe, 'text_encoder') and model.pipe.text_encoder is not None:
+            del model.pipe.text_encoder
+            model.pipe.text_encoder = None
+        if hasattr(model.pipe, 'image_encoder') and model.pipe.image_encoder is not None:
+            del model.pipe.image_encoder
+            model.pipe.image_encoder = None
+    else:
+        vae = model.pipe.vae
+        model.pipe.vae_model_z_dim = vae.model.z_dim
+        model.pipe.vae_upsampling_factor = vae.upsampling_factor
 
+        del model.pipe.vae
+
+        text_encoder = torch.compile(model.pipe.text_encoder.to(accelerator.device))
+        del model.pipe.text_encoder
+
+        # Apply FSDP2 sharding to text_encoder if device_mesh is provided
         if device_mesh is not None:
-            print(f"[Info] Applying FSDP2 sharding to image_encoder...")
-            image_encoder = shard_image_encoder_fsdp2(
-                image_encoder,
+            print(f"[Info] Applying FSDP2 sharding to text_encoder...")
+            text_encoder = shard_text_encoder_fsdp2(
+                text_encoder,
                 mesh=device_mesh,
                 param_dtype=torch.bfloat16
             )
-    else:
-        # Ensure image_encoder attribute exists even in T2V mode
-        if not hasattr(model.pipe, 'image_encoder') or model.pipe.image_encoder is None:
+
+        # Optionally handle image_encoder for I2V training
+        image_encoder = None
+        if hasattr(model.pipe, 'image_encoder') and model.pipe.image_encoder is not None:
+            print(f"[Info] Separating image_encoder from pipe for I2V training...")
+            image_encoder = torch.compile(model.pipe.image_encoder.to(accelerator.device))
+            del model.pipe.image_encoder
             model.pipe.image_encoder = None
+
+            if device_mesh is not None:
+                print(f"[Info] Applying FSDP2 sharding to image_encoder...")
+                image_encoder = shard_image_encoder_fsdp2(
+                    image_encoder,
+                    mesh=device_mesh,
+                    param_dtype=torch.bfloat16
+                )
+        else:
+            if not hasattr(model.pipe, 'image_encoder') or model.pipe.image_encoder is None:
+                model.pipe.image_encoder = None
 
     
     
     model, optimizer, dataloader, scheduler = accelerator.prepare(
         model, optimizer, dataloader, scheduler
     )
+
+    # Sync pipe.device to actual device after FSDP2/DDP wrapping.
+    # With --initialize_model_on_cpu, pipe.device is "cpu" but models are now on GPU.
+    accelerator.unwrap_model(model).pipe.device = accelerator.device
     
     
     # FSDP2 explicit prefetch (only when device_mesh is provided, i.e. FSDP2 mode)
@@ -188,7 +233,8 @@ def launch_training_task_patched(
                 block.set_modules_to_backward_prefetch(layers_to_prefetch)
     
     
-    vae.to(accelerator.device)
+    if vae is not None:
+        vae.to(accelerator.device)
 
     if _IS_MUSA:
         torch.musa.empty_cache()
@@ -212,7 +258,7 @@ def launch_training_task_patched(
     if accelerator.is_main_process:
         os.makedirs(log_dir, exist_ok=True)
         loss_log_file = open(loss_log_path, 'a')
-        loss_log_file.write('step,loss,loss_avg,epoch,step_time_s\n')
+        loss_log_file.write('step,loss,loss_avg,epoch,step_time_s,dit_fwd_bwd_time_s,vae_fwd_time_s,text_enc_fwd_time_s,dataloader_time_s,transfer_time_s,units_time_s,loss_time_s,bwd_time_s\n')
         loss_log_file.flush()
         print(f"[LossLog] Writing to {loss_log_path}")
 
@@ -232,19 +278,36 @@ def launch_training_task_patched(
     pbar = tqdm(total=total_accums, desc="Training")
 
     for epoch_id in range(num_epochs):
-        for data in dataloader:
+        dataloader_iter = iter(dataloader)
+        for _ in range(len(dataloader)):
+            # Time DataLoader data fetching
+            _dl_start = time.time()
+            data = next(dataloader_iter)
+            _synchronize_if_needed(accelerator)
+            dataloader_time = time.time() - _dl_start
+
             with accelerator.accumulate(model):
-                optimizer.zero_grad() 
                 if dataset.load_from_cache:
                     loss = model({}, inputs=data, vae=vae, text_encoder=text_encoder, image_encoder=image_encoder)
                 else:
                     loss = model(data, vae=vae, text_encoder=text_encoder, image_encoder=image_encoder)
+                _t_after_fwd = time.time()
                 accelerator.backward(loss)
+                _t_after_bwd = time.time()
+                dit_fwd_start = getattr(accelerator.unwrap_model(model), '_dit_fwd_start_time', time.time())
+
+                vae_fwd_time = getattr(accelerator.unwrap_model(model), '_vae_fwd_time', 0.0)
+                text_enc_fwd_time = getattr(accelerator.unwrap_model(model), '_text_enc_fwd_time', 0.0)
+
+                vae_fwd_time = getattr(accelerator.unwrap_model(model), '_vae_fwd_time', 0.0)
+                text_enc_fwd_time = getattr(accelerator.unwrap_model(model), '_text_enc_fwd_time', 0.0)
                 if max_grad_norm is not None:
                     accelerator.clip_grad_norm_(model.parameters(), max_grad_norm)
                 optimizer.step()
                 model_logger.on_step_end(accelerator, model, save_steps, loss=loss)
                 scheduler.step()
+                optimizer.zero_grad()
+                dit_fwd_bwd_time = time.time() - dit_fwd_start
                 pbar.set_postfix(loss=f"{loss.item():.4f}", epoch=epoch_id)
 
                 # --- Log loss ---
@@ -259,8 +322,13 @@ def launch_training_task_patched(
                     # Write to CSV file every step (main process only)
                     step_time = time.time() - step_start_time
                     step_start_time = time.time()
+                    _uw = accelerator.unwrap_model(model)
+                    _transfer = getattr(_uw, '_transfer_time', 0.0)
+                    _units = getattr(_uw, '_units_time', 0.0)
+                    _loss_compute = getattr(_uw, '_loss_time', 0.0)
+                    _bwd_time = _t_after_bwd - _t_after_fwd
                     if loss_log_file is not None:
-                        loss_log_file.write(f'{global_step},{loss_val:.8f},{loss_avg:.8f},{epoch_id},{step_time:.3f}\n')
+                        loss_log_file.write(f'{global_step},{loss_val:.8f},{loss_avg:.8f},{epoch_id},{step_time:.3f},{dit_fwd_bwd_time:.3f},{vae_fwd_time:.3f},{text_enc_fwd_time:.3f},{dataloader_time:.3f},{_transfer:.3f},{_units:.3f},{_loss_compute:.3f},{_bwd_time:.3f}\n')
                         loss_log_file.flush()
                     # Tensorboard / accelerator tracker every log_interval
                     if global_step % log_interval == 0:
@@ -285,7 +353,66 @@ def launch_training_task_patched(
         accelerator.end_training()
     except Exception:
         pass
+def launch_data_process_task_patched(
+    accelerator,
+    dataset,
+    model,
+    model_logger,
+    num_workers: int = 8,
+    args = None,
+):
+    if args is not None:
+        num_workers = args.dataset_num_workers
+
+    # Data process only needs VAE + text_encoder. Delete DiT immediately.
+    vae = model.pipe.vae
+    text_encoder = model.pipe.text_encoder
+    image_encoder = getattr(model.pipe, 'image_encoder', None)
+
+    if model.pipe.dit is not None:
+        print("[DataProcess] Deleting DiT (not needed for data processing)")
+        del model.pipe.dit
+        model.pipe.dit = None
+
+    device = accelerator.device
+    vae.to(device)
+    text_encoder.to(device)
+    if image_encoder is not None:
+        image_encoder.to(device)
+
+    if _IS_MUSA:
+        torch.musa.empty_cache()
+    else:
+        torch.cuda.empty_cache()
+
+    # Override repeat=1: each sample only needs to be encoded once.
+    dataset.repeat = 1
+
+    # No FSDP2/DDP wrapping needed — pure inference.
+    # Just shard data across GPUs with DistributedSampler.
+    sampler = torch.utils.data.distributed.DistributedSampler(
+        dataset, shuffle=False, num_replicas=accelerator.num_processes,
+        rank=accelerator.process_index,
+    )
+    dataloader = torch.utils.data.DataLoader(
+        dataset, sampler=sampler, collate_fn=lambda x: x[0], num_workers=num_workers,
+    )
+
+    for data_id, data in enumerate(tqdm(dataloader)):
+        with torch.no_grad():
+            folder = os.path.join(model_logger.output_path, str(accelerator.process_index))
+            os.makedirs(folder, exist_ok=True)
+            save_path = os.path.join(
+                model_logger.output_path,
+                str(accelerator.process_index),
+                f"{data_id}.pth",
+            )
+            data = model(data, vae=vae, text_encoder=text_encoder, image_encoder=image_encoder)
+            torch.save(data, save_path)
+
+
 def apply_runner():
     diffsynth.diffusion.runner.launch_training_task = launch_training_task_patched
+    diffsynth.diffusion.runner.launch_data_process_task = launch_data_process_task_patched
 
 apply_runner()

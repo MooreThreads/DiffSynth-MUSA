@@ -5,6 +5,8 @@ import torch.nn.functional as F
 from einops import rearrange
 from typing import Optional, Tuple
 from diffsynth.models.wan_video_dit import modulate
+from musa_patches.ops.fused_adaln import fused_layernorm_adaln, fused_gate_residual
+from musa_patches.ops.fused_linear_act import fused_bias_gelu
 
 
 def patchify_for_forward(self, x: torch.Tensor, control_camera_latents_input: Optional[torch.Tensor] = None) -> Tuple[torch.Tensor, Tuple[int, int, int]]:

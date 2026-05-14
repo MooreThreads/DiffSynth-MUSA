@@ -8,12 +8,6 @@ PROJECT_ROOT="$(cd "${SCRIPT_DIR}/../../../../.." && pwd)"
 NUM_GPUS_PER_NODE=8
 source "${SCRIPT_DIR}/../setup_env.sh" "${NUM_GPUS_PER_NODE}"
 
-# 多机时关闭 ce_comm（不支持 HSDP 跨节点通信），回退到标准 MCCL
-if [ "${NNODES:-1}" -gt 1 ]; then
-  export TORCH_MUSA_FSDP2_ENABLE_CE_COMM=0
-  echo "[Info] Multi-node detected (NNODES=${NNODES}), disabled ce_comm for HSDP"
-fi
-
 # ============================================================
 # Dataset Configuration
 # ============================================================
@@ -43,6 +37,8 @@ python -m accelerate.commands.accelerate_cli launch \
   --main_process_ip "${MASTER_ADDR}" \
   --main_process_port "${MASTER_PORT}" \
   --mixed_precision="bf16" \
+  --parallelism_config_dp_replicate_size "${NNODES}" \
+  --parallelism_config_dp_shard_size "${NUM_GPUS_PER_NODE}" \
   "${PROJECT_ROOT}/DiffSynth-Studio-musa-patch/examples/wanvideo/model_training/train.py" \
   --dataset_base_path "$DATASET_NAME" \
   --dataset_metadata_path "$DATASET_META_NAME" \
@@ -61,4 +57,5 @@ python -m accelerate.commands.accelerate_cli launch \
   --initialize_model_on_cpu \
   --batch_size 1 \
   --recompute_num_layers 40 \
+  --dataset_num_workers 4 \
   "$@"
