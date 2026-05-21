@@ -60,7 +60,7 @@ The patch uses a **dual-backend adaptive** design: it automatically detects the 
 | Python | 3.10 | / |
 | PyTorch | 2.7.1 | commit: `e2d141dbde55c2a4370fac5165b0561b6af4798b` |
 | torch_musa | 2.7.1 | commit: `9f1bb312567dde50f75fb2c86c74d40ad794a08e` |
-| DiffSynth-Studio | 2.0.11 | commit: `44c52da807c6c97e7f0501cf48f701736c7e9ce1` |
+| DiffSynth-Studio | 2.0.11 | uv 安装 / uv install |
 | uv | latest | Python 包管理器 |
 
 **中文** — 已验证的 MUSA 驱动及工具链版本：
@@ -118,7 +118,7 @@ cat /usr/local/musa/version.json
 |------|----------|------|
 | Python | >= 3.10 | / |
 | PyTorch | >= 2.7 | CUDA 版本 |
-| DiffSynth-Studio | latest (main branch) | 基础框架 |
+| DiffSynth-Studio | 2.0.11 | uv 安装 / uv install |
 
 ---
 
@@ -145,14 +145,9 @@ cd torch_musa
 bash build.sh    # 使用 main 分支 / Use main branch
 cd ..
 
-# ========== Step 2: 克隆 DiffSynth-Studio ==========
-# Step 2: Clone DiffSynth-Studio
-git clone https://github.com/modelscope/DiffSynth-Studio.git
-cd DiffSynth-Studio
-# 请按照官方原版 DiffSynth-Studio 的安装指南安装。
-# 若是 MUSA 环境，请绕过 torch 和 nvidia 相关依赖的包。
-# Please follow the official DiffSynth-Studio installation guide.
-# On MUSA, skip torch and NVIDIA-related dependencies.
+# ========== Step 2: 克隆 MUSA Patch ==========
+# Step 2: Clone MUSA Patch
+git clone <REPOSITORY_URL> DiffSynth-Studio-musa-patch
 
 # ========== Step 3: 安装 uv ==========
 # Step 3: Install uv
@@ -160,20 +155,16 @@ curl -LsSf https://astral.sh/uv/install.sh | sh
 grep -qF 'export PATH="$HOME/.local/bin:$PATH"' ~/.bashrc || echo 'export PATH="$HOME/.local/bin:$PATH"' >> ~/.bashrc
 source ~/.bashrc
 
-# ========== Step 4: 克隆 MUSA Patch ==========
-# Step 4: Clone MUSA Patch
-git clone <REPOSITORY_URL> ========== Step 5: 创建虚拟环境 ==========
-# Step 5: Create Virtual Environment
-cd DiffSynth-Studio-musa-patch
+# ========== Step 4: 创建虚拟环境 ==========
+# Step 4: Create Virtual Environment
 uv venv --python 3.10 --system-site-packages
 source .venv/bin/activate
 
-# ========== Step 6: 安装依赖 ==========
-# Step 6: Install Dependencies
+# ========== Step 5: 安装依赖 ==========
+# Step 5: Install Dependencies
+# requirements.txt 中包含 diffsynth==2.0.11，无需单独克隆官方仓库
+# requirements.txt includes diffsynth==2.0.11, no need to clone the official repo separately
 uv pip install --no-deps -r requirements.txt --index-strategy unsafe-best-match
-cd ..
-# 安装 diffsynth / Install diffsynth
-uv pip install -e . --no-deps
 ```
 
 ### 4.2 CUDA 环境安装 / CUDA Installation
@@ -181,27 +172,19 @@ uv pip install -e . --no-deps
 在 CUDA 环境下，patch 包同样适用（自动检测后端）。安装流程相同，跳过 `torch_musa` 构建步骤即可。
 
 ```bash
-# 克隆 DiffSynth-Studio / Clone DiffSynth-Studio
-git clone https://github.com/modelscope/DiffSynth-Studio.git
-cd DiffSynth-Studio
+# 克隆 MUSA Patch / Clone MUSA Patch
+git clone https://github.com/your-org/DiffSynth-Studio-musa-patch.git
+cd DiffSynth-Studio-musa-patch
 
 # 安装 uv / Install uv
 curl -LsSf https://astral.sh/uv/install.sh | sh
 grep -qF 'export PATH="$HOME/.local/bin:$PATH"' ~/.bashrc || echo 'export PATH="$HOME/.local/bin:$PATH"' >> ~/.bashrc
 source ~/.bashrc
 
-# 克隆 MUSA Patch / Clone MUSA Patch
-git clone https://github.com/your-org/DiffSynth-Studio-musa-patch.git
-
 # 创建虚拟环境并安装依赖 / Create venv and install dependencies
-cd DiffSynth-Studio-musa-patch
 uv venv --python 3.10 --system-site-packages
 source .venv/bin/activate
 uv pip install --no-deps -r requirements.txt
-cd ..
-
-# 安装 diffsynth / Install diffsynth
-uv pip install -e . --no-deps
 ```
 
 ### 4.3 验证安装 / Verify Installation
@@ -222,12 +205,18 @@ else:
 
 **中文**
 
-补丁通过 Python 模块导入自动生效。只需在代码顶部添加两行即可完成所有适配：
+补丁通过 Python 模块导入自动生效。只需在代码顶部添加以下代码即可完成所有适配：
 
 ```python
-import sys
-sys.path.insert(0, "DiffSynth-Studio-musa-patch")
+import os, sys
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", ".."))
 import musa_patches   # 导入即生效
+```
+
+或者，如果当前工作目录就是项目根目录，可以直接：
+
+```python
+import musa_patches
 ```
 
 `musa_patches/__init__.py` 执行以下操作：
@@ -237,12 +226,18 @@ import musa_patches   # 导入即生效
 
 **English**
 
-Patches are applied automatically via Python module imports. Just add two lines at the top of your code:
+Patches are applied automatically via Python module imports. Add the following at the top of your code:
 
 ```python
-import sys
-sys.path.insert(0, "DiffSynth-Studio-musa-patch")
+import os, sys
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", ".."))
 import musa_patches   # Patches applied on import
+```
+
+Or, if your working directory is already the project root:
+
+```python
+import musa_patches
 ```
 
 `musa_patches/__init__.py` performs:
@@ -264,8 +259,8 @@ The following example demonstrates video generation with Wan2.1-T2V-1.3B. The co
 
 ```python
 import torch
-import sys
-sys.path.insert(0, "DiffSynth-Studio-musa-patch")
+import os, sys
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", ".."))
 
 import musa_patches
 
@@ -559,7 +554,7 @@ bash examples/wanvideo/model_training/multi_nodes_training.sh
 SCRIPT_PATH=".../full/Wan2.1-T2V-14B.sh"
 
 MASTER_PORT=58888
-WORKDIR="<WORKSPACE>/DiffSynth-Studio"
+WORKDIR="<PROJECT_ROOT>"
 
 # 节点列表，格式: IP:SSH用户:SSH端口:容器名
 # 第一行是主节点（本地执行），后续行是远程节点（通过 SSH + docker exec）
@@ -589,7 +584,7 @@ Edit the configuration section in `multi_nodes_training.sh`:
 SCRIPT_PATH=".../full/Wan2.1-T2V-14B.sh"
 
 MASTER_PORT=58888
-WORKDIR="<WORKSPACE>/DiffSynth-Studio"
+WORKDIR="<PROJECT_ROOT>"
 
 # Node list, format: IP:SSH_USER:SSH_PORT:CONTAINER_NAME
 # First line = primary node (local), subsequent lines = remote nodes (via SSH + docker exec)
@@ -649,13 +644,13 @@ bash examples/wanvideo/model_training/full/Wan2.1-T2V-14B.sh
 
 ```bash
 source examples/wanvideo/model_training/setup_env.sh 8
-source DiffSynth-Studio-musa-patch/.venv/bin/activate
+source .venv/bin/activate
 
 accelerate launch \
   --config_file "$ACCELERATE_CONFIG" \
   --num_processes 8 \
   --mixed_precision bf16 \
-  DiffSynth-Studio-musa-patch/examples/wanvideo/model_training/train.py \
+  examples/wanvideo/model_training/train.py \
   --dataset_base_path /path/to/dataset \
   --dataset_metadata_path /path/to/metadata.csv \
   --height 480 --width 832 --num_frames 81 \
@@ -663,7 +658,8 @@ accelerate launch \
   --learning_rate 1e-5 --num_epochs 30 \
   --trainable_models dit --save_steps 100 \
   --initialize_model_on_cpu \
-  --recompute_num_layers 40
+  --recompute_num_layers 40 \
+  --dataset_num_workers 4
 ```
 
 ---

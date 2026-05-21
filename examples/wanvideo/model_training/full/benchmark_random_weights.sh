@@ -29,7 +29,7 @@
 #   5b-ti2v            Wan2.2-TI2V-5B
 # ============================================================
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-PROJECT_ROOT="$(cd "${SCRIPT_DIR}/../../../../.." && pwd)"
+PROJECT_ROOT="$(cd "${SCRIPT_DIR}/../../../.." && pwd)"
 NUM_GPUS_PER_NODE=8
 source "${SCRIPT_DIR}/../setup_env.sh" "${NUM_GPUS_PER_NODE}"
 
@@ -51,7 +51,7 @@ echo "  - Metadata: $DATASET_META_NAME"
 echo "  - Arch:     $MODEL_ARCH"
 echo "=============================================="
 
-source "${PROJECT_ROOT}/DiffSynth-Studio-musa-patch/.venv/bin/activate"
+source "${PROJECT_ROOT}/.venv/bin/activate"
 
 export NNODES="${NNODES:-1}"
 export NODE_RANK="${NODE_RANK:-0}"
@@ -68,7 +68,7 @@ python -m accelerate.commands.accelerate_cli launch \
   --mixed_precision="bf16" \
   --parallelism_config_dp_replicate_size "${NNODES}" \
   --parallelism_config_dp_shard_size "${NUM_GPUS_PER_NODE}" \
-  "${PROJECT_ROOT}/DiffSynth-Studio-musa-patch/examples/wanvideo/model_training/train.py" \
+  "${PROJECT_ROOT}/examples/wanvideo/model_training/train.py" \
   --skip_pretrained_weights \
   --model_arch "$MODEL_ARCH" \
   --dataset_base_path "$DATASET_NAME" \
@@ -89,4 +89,5 @@ python -m accelerate.commands.accelerate_cli launch \
   --recompute_num_layers 40 \
   --log_interval 1 \
   --seed 42 \
+  --dataset_num_workers 4 \
   "$@"

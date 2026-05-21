@@ -216,8 +216,8 @@ def launch_training_task_patched(
     accelerator.unwrap_model(model).pipe.device = accelerator.device
     
     
-    # FSDP2 explicit prefetch (only when device_mesh is provided, i.e. FSDP2 mode)
-    if device_mesh is not None:
+    # FSDP2 explicit prefetch (only when device_mesh is provided AND DiT blocks are FSDP-wrapped)
+    if device_mesh is not None and hasattr(model.pipe.dit.blocks[0], 'set_modules_to_forward_prefetch'):
         explicit_prefetch_layer_num = int(os.environ.get("FSDP_EXPLICIT_PREFETCH_LAYER_NUM", "0"))
         num_dit_blocks = len(model.pipe.dit.blocks)
         if explicit_prefetch_layer_num > 0:

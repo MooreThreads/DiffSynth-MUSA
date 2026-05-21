@@ -8,9 +8,9 @@ set -e
 # ============================================================
 # 配置区（按需修改）
 # ============================================================
-SCRIPT_PATH="<WORKSPACE>/DiffSynth-Studio/DiffSynth-Studio-musa-patch/examples/wanvideo/model_training/full/Wan2.2-TI2V-5B.sh"
+SCRIPT_PATH="<PROJECT_ROOT>/examples/wanvideo/model_training/full/Wan2.2-TI2V-5B.sh"
 MASTER_PORT=58889
-WORKDIR="<WORKSPACE>/DiffSynth-Studio"
+WORKDIR="<PROJECT_ROOT>"
 
 # 节点列表: IP:SSH用户:SSH端口:容器名
 # 第一行为主节点 (RANK=0)，直接在本地执行

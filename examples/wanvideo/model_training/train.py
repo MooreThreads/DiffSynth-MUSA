@@ -1,6 +1,6 @@
 import torch, os, argparse, accelerate, warnings, time
 import sys
-sys.path.insert(0, "DiffSynth-Studio-musa-patch")
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", ".."))
 
 import musa_patches
 

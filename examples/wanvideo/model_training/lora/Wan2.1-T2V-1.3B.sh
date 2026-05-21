@@ -4,7 +4,7 @@
 # GPU Environment (auto-detect MUSA/CUDA)
 # ============================================================
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-PROJECT_ROOT="$(cd "${SCRIPT_DIR}/../../../../.." && pwd)"
+PROJECT_ROOT="$(cd "${SCRIPT_DIR}/../../../.." && pwd)"
 NUM_GPUS_PER_NODE=8
 source "${SCRIPT_DIR}/../setup_env.sh" "${NUM_GPUS_PER_NODE}"
 
@@ -27,7 +27,7 @@ echo "  - Base path: $DATASET_NAME"
 echo "  - Metadata: $DATASET_META_NAME"
 echo "=============================================="
 
-source "${PROJECT_ROOT}/DiffSynth-Studio-musa-patch/.venv/bin/activate"
+source "${PROJECT_ROOT}/.venv/bin/activate"
 
 # 多机训练参数（单机时 NNODES 默认为 1, NODE_RANK 默认为 0）
 export NNODES="${NNODES:-1}"
@@ -43,7 +43,7 @@ python -m accelerate.commands.accelerate_cli launch \
   --main_process_ip "${MASTER_ADDR}" \
   --main_process_port "${MASTER_PORT}" \
   --mixed_precision="bf16" \
-  "${PROJECT_ROOT}/DiffSynth-Studio-musa-patch/examples/wanvideo/model_training/train.py" \
+  "${PROJECT_ROOT}/examples/wanvideo/model_training/train.py" \
   --dataset_base_path "$DATASET_NAME" \
   --dataset_metadata_path "$DATASET_META_NAME" \
   --height 352 \
@@ -63,4 +63,5 @@ python -m accelerate.commands.accelerate_cli launch \
   --initialize_model_on_cpu \
   --batch_size 1 \
   --recompute_num_layers 40 \
+  --dataset_num_workers 4 \
   "$@"
