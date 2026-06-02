@@ -190,10 +190,10 @@ uv pip install --no-deps -r requirements.txt
 ### 4.3 验证安装 / Verify Installation
 
 ```python
-import musa_patches
+import diffsynth_musa_patches
 
 # 检测当前后端 / Check current backend
-if musa_patches.IS_MUSA:
+if diffsynth_musa_patches.IS_MUSA:
     print("Running on Moore Threads MUSA backend")
 else:
     print("Running on NVIDIA CUDA backend")
@@ -210,16 +210,16 @@ else:
 ```python
 import os, sys
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", ".."))
-import musa_patches   # 导入即生效
+import diffsynth_musa_patches   # 导入即生效
 ```
 
 或者，如果当前工作目录就是项目根目录，可以直接：
 
 ```python
-import musa_patches
+import diffsynth_musa_patches
 ```
 
-`musa_patches/__init__.py` 执行以下操作：
+`diffsynth_musa_patches/__init__.py` 执行以下操作：
 1. `py_patch()` — 为 Python < 3.9 添加 `math.lcm` 兼容
 2. `patch_before_import_diffsynth()` — 在 diffsynth 导入前修补其模块
 3. 各子模块的 `apply_*()` 函数自动在导入时运行
@@ -231,16 +231,16 @@ Patches are applied automatically via Python module imports. Add the following a
 ```python
 import os, sys
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", ".."))
-import musa_patches   # Patches applied on import
+import diffsynth_musa_patches   # Patches applied on import
 ```
 
 Or, if your working directory is already the project root:
 
 ```python
-import musa_patches
+import diffsynth_musa_patches
 ```
 
-`musa_patches/__init__.py` performs:
+`diffsynth_musa_patches/__init__.py` performs:
 1. `py_patch()` — Adds `math.lcm` compatibility for Python < 3.9
 2. `patch_before_import_diffsynth()` — Patches diffsynth modules before they're imported
 3. Each submodule's `apply_*()` function runs automatically on import
@@ -262,13 +262,13 @@ import torch
 import os, sys
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", ".."))
 
-import musa_patches
+import diffsynth_musa_patches
 
 from diffsynth.utils.data import save_video
 from diffsynth.pipelines.wan_video import WanVideoPipeline, ModelConfig
 
 # 自动检测设备类型 / Auto-detect device type
-if musa_patches.IS_MUSA:
+if diffsynth_musa_patches.IS_MUSA:
     target_device = "musa:0"
     total_vram = torch.musa.mem_get_info("musa")[1] / (1024 ** 3)
 else:
@@ -560,7 +560,7 @@ WORKDIR="<PROJECT_ROOT>"
 # 第一行是主节点（本地执行），后续行是远程节点（通过 SSH + docker exec）
 NODES=(
   "<PRIMARY_NODE_IP>:::"                                    # 主节点：本地容器，SSH 字段留空
-  "<REMOTE_NODE_IP>:<SSH_USER>:22:diffstudio-studio"        # 远程节点：SSH用户:端口:容器名
+  "<REMOTE_NODE_IP>:<SSH_USER>:22:diffsynth-studio"        # 远程节点：SSH用户:端口:容器名
 )
 ```
 
@@ -571,7 +571,7 @@ NODES=(
 | IP | `<PRIMARY_NODE_IP>` | `<REMOTE_NODE_IP>` | 节点间可互通的 IP |
 | SSH 用户 | （留空） | `<SSH_USER>` | 远程宿主机 SSH 用户名 |
 | SSH 端口 | （留空） | `22` | 远程宿主机 SSH 端口 |
-| 容器名 | （留空） | `diffstudio-studio` | 远程宿主机上的容器名称 |
+| 容器名 | （留空） | `diffsynth-studio` | 远程宿主机上的容器名称 |
 
 增加更多节点只需在 `NODES` 数组中追加一行即可。
 
@@ -590,7 +590,7 @@ WORKDIR="<PROJECT_ROOT>"
 # First line = primary node (local), subsequent lines = remote nodes (via SSH + docker exec)
 NODES=(
   "<PRIMARY_NODE_IP>:::"                                    # Primary: local container, SSH fields empty
-  "<REMOTE_NODE_IP>:<SSH_USER>:22:diffstudio-studio"        # Remote: SSH user:port:container name
+  "<REMOTE_NODE_IP>:<SSH_USER>:22:diffsynth-studio"        # Remote: SSH user:port:container name
 )
 ```
 

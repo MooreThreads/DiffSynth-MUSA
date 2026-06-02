@@ -13,7 +13,7 @@ Saves 1 read of (M, N) intermediate. For Wan-14B with ffn_dim=13824 and M=4096:
     saved = 4096 * 13824 * 2 bytes (bf16) = ~108 MB less memory traffic per FFN layer.
 
 Usage:
-    from musa_patches.ops.fused_linear_act import fused_bias_gelu
+    from diffsynth_musa_patches.ops.fused_linear_act import fused_bias_gelu
 
     # Replace:
     #   hidden = nn.Linear(x)   # includes bias

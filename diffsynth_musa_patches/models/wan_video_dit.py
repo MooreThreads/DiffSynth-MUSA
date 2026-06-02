@@ -5,8 +5,8 @@ import torch.nn.functional as F
 from einops import rearrange
 from typing import Optional, Tuple
 from diffsynth.models.wan_video_dit import modulate
-from musa_patches.ops.fused_adaln import fused_layernorm_adaln, fused_gate_residual
-from musa_patches.ops.fused_linear_act import fused_bias_gelu
+from diffsynth_musa_patches.ops.fused_adaln import fused_layernorm_adaln, fused_gate_residual
+from diffsynth_musa_patches.ops.fused_linear_act import fused_bias_gelu
 
 
 def patchify_for_forward(self, x: torch.Tensor, control_camera_latents_input: Optional[torch.Tensor] = None) -> Tuple[torch.Tensor, Tuple[int, int, int]]:
@@ -143,7 +143,7 @@ class RoPEQInplaceBatchNonVarlen(torch.autograd.Function):
         return dy, None, None
 
 @torch.compiler.disable()
-def _apply_rope(qk, freqs_all, num_heads):
+def fused_rope_apply(qk, freqs_all, num_heads):
     """单独的 RoPE 函数，可以被编译"""
     return RoPEQInplaceBatchNonVarlen.apply(
         rearrange(qk, "b s (n d) -> b s n d", n=num_heads),
@@ -155,10 +155,14 @@ def selfattn_forward_patched(self, x, freqs):
     q = self.norm_q(self.q(x))
     k = self.norm_k(self.k(x))
     v = self.v(x)
-    freqs_all = torch.view_as_real(freqs).reshape(x.shape[1], -1)
+    # _fused_rope_forward expects raw theta angles (not cos/sin pairs),
+    # internally computes cos(theta), sin(theta) itself.
+    # For interleaved mode: repeat each angle -> [θ0,θ0, θ1,θ1, ...]
+    angles = freqs.angle().reshape(x.shape[1], -1)  # (S, D//2)
+    freqs_all = angles.repeat_interleave(2, dim=-1)  # (S, D)
 
-    q = _apply_rope(q, freqs_all, self.num_heads)
-    k = _apply_rope(k, freqs_all, self.num_heads)
+    q = fused_rope_apply(q, freqs_all, self.num_heads)
+    k = fused_rope_apply(k, freqs_all, self.num_heads)
     x = self.attn(q, k, v)
     return self.o(x)
 def rope_apply_patched(x, freqs, num_heads):
@@ -220,8 +224,8 @@ def rmsnorm_forward_patched(self, x):
 def apply_wan_video_dit():
     diffsynth.models.wan_video_dit.precompute_freqs_cis = precompute_freqs_cis_patched
     diffsynth.models.wan_video_dit.sinusoidal_embedding_1d = sinusoidal_embedding_1d_patched
-    diffsynth.models.wan_video_dit.rope_apply = rope_apply_patched
-    # diffsynth.models.wan_video_dit.SelfAttention.forward = selfattn_forward_patched
+    # diffsynth.models.wan_video_dit.rope_apply = rope_apply_patched
+    diffsynth.models.wan_video_dit.SelfAttention.forward = selfattn_forward_patched
     diffsynth.models.wan_video_dit.DiTBlock.forward = ditblock_forward_patched
     diffsynth.models.wan_video_mot.MotWanModel.compute_freqs_mot = compute_freqs_mot_patched
     diffsynth.models.wan_video_dit.RMSNorm.forward = rmsnorm_forward_patched

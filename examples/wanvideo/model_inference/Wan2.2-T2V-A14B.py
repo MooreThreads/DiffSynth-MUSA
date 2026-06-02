@@ -4,13 +4,13 @@ import os
 import sys
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", ".."))
 
-import musa_patches
+import diffsynth_musa_patches
 
 from diffsynth.utils.data import save_video, VideoData
 from diffsynth.pipelines.wan_video import WanVideoPipeline, ModelConfig
 
 # Auto-detect device type (MUSA or CUDA)
-if musa_patches.IS_MUSA:
+if diffsynth_musa_patches.IS_MUSA:
     target_device = "musa:1"
     try:
         total_vram = torch.musa.mem_get_info(target_device)[1] / (1024 ** 3)

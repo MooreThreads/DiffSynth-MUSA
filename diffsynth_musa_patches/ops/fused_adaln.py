@@ -27,7 +27,7 @@ Memory traffic comparison per DiTBlock (2x LN+AdaLN + 2x gate):
   ~44% reduction in memory traffic for these ops.
 
 Usage:
-    from musa_patches.ops.fused_adaln import fused_layernorm_adaln, fused_gate_residual
+    from diffsynth_musa_patches.ops.fused_adaln import fused_layernorm_adaln, fused_gate_residual
 
     # Inside DiTBlock forward:
     input_x = fused_layernorm_adaln(x, shift_msa, scale_msa, weight=None, eps=1e-6)

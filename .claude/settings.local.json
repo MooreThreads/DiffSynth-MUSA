@@ -1,0 +1,8 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(find /home/torch_musa -name \"*.cpp\" 2>/dev/null | xargs grep -l \"mudnn::Rope\" 2>/dev/null | head -5)",
+      "Read(//home/torch_musa/**)"
+    ]
+  }
+}

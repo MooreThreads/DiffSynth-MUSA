@@ -2,7 +2,7 @@ import torch, os, argparse, accelerate, warnings, time
 import sys
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", ".."))
 
-import musa_patches
+import diffsynth_musa_patches
 
 from diffsynth.core import UnifiedDataset
 from diffsynth.core.data.operators import LoadVideo, LoadAudio, ImageCropAndResize, ToAbsolutePath
@@ -816,7 +816,7 @@ if __name__ == "__main__":
         world_size = torch.distributed.get_world_size()
         local_world_size = int(os.environ.get("LOCAL_WORLD_SIZE", world_size))
         num_nodes = world_size // local_world_size
-        device_type = "musa" if musa_patches.IS_MUSA else "cuda"
+        device_type = "musa" if diffsynth_musa_patches.IS_MUSA else "cuda"
 
         if num_nodes > 1:
             # HSDP: 2D mesh — shard within node, replicate across nodes
