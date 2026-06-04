@@ -174,17 +174,22 @@ def launch_training_task_patched(
 
         del model.pipe.vae
 
-        text_encoder = torch.compile(model.pipe.text_encoder.to(accelerator.device))
-        del model.pipe.text_encoder
+        # Text encoder: may be None for models without text branch (e.g. RLinf TI2V-5B)
+        if getattr(model.pipe, 'text_encoder', None) is not None:
+            text_encoder = torch.compile(model.pipe.text_encoder.to(accelerator.device))
+            del model.pipe.text_encoder
 
-        # Apply FSDP2 sharding to text_encoder if device_mesh is provided
-        if device_mesh is not None:
-            print(f"[Info] Applying FSDP2 sharding to text_encoder...")
-            text_encoder = shard_text_encoder_fsdp2(
-                text_encoder,
-                mesh=device_mesh,
-                param_dtype=torch.bfloat16
-            )
+            # Apply FSDP2 sharding to text_encoder if device_mesh is provided
+            if device_mesh is not None:
+                print(f"[Info] Applying FSDP2 sharding to text_encoder...")
+                text_encoder = shard_text_encoder_fsdp2(
+                    text_encoder,
+                    mesh=device_mesh,
+                    param_dtype=torch.bfloat16
+                )
+        else:
+            text_encoder = None
+            model.pipe.text_encoder = None
 
         # Optionally handle image_encoder for I2V training
         image_encoder = None

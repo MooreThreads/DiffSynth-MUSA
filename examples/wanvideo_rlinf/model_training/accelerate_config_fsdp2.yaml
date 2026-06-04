@@ -1,0 +1,49 @@
+# Accelerate Configuration (Static version for single node, 8 GPUs)
+#
+# Usage: accelerate launch --config_file accelerate_config_static.yaml train.py
+#
+# For multi-node training, modify the values below or use environment variables
+# with a tool like envsubst:
+#   envsubst < accelerate_config_static.yaml | accelerate launch --config_file /dev/stdin train.py
+
+compute_environment: LOCAL_MACHINE
+distributed_type: FSDP
+downcast_bf16: 'no'
+enable_cpu_affinity: false
+machine_rank: 0
+main_training_function: main
+mixed_precision: bf16
+num_machines: 1
+num_processes: 8
+rdzv_backend: static
+same_network: true
+tpu_env: []
+tpu_use_cluster: false
+tpu_use_sudo: false
+use_cpu: false
+
+# FSDP Configuration
+fsdp_config:
+  fsdp_auto_wrap_policy: TRANSFORMER_BASED_WRAP
+  fsdp_backward_prefetch: BACKWARD_PRE
+  fsdp_cpu_ram_efficient_loading: false
+  fsdp_forward_prefetch: false
+  fsdp_version: 2
+  fsdp_offload_params: false
+  fsdp_reshard_after_forward: true
+  fsdp_sharding_strategy: FULL_SHARD
+  fsdp_state_dict_type: SHARDED_STATE_DICT
+  fsdp_sync_module_states: true
+  fsdp_transformer_layer_cls_to_wrap: DiTBlock
+  fsdp_use_orig_params: true
+
+# Parallelism Configuration (for FSDP2)
+parallelism_config:
+  dp_replicate_size: 1
+  dp_shard_size: 8
+  cp_size: 1
+
+# Distributed configuration
+main_process_port: 58888
+main_process_ip: 127.0.0.1
+

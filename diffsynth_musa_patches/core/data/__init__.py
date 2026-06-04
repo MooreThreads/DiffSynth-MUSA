@@ -1,2 +1,5 @@
-from . import unified_dataset
-from . import operators
+from . import (
+    unified_dataset,
+    rlinf_dataset,
+    operators
+)

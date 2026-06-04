@@ -13,6 +13,7 @@
 *.msc
 *.mv
 *.nfs*
+*.mudmp
 log*.txt
 
 output/
@@ -42,6 +43,10 @@ eggs/
 
 # vscode files
 .vscode/
+
+# claude setting
+.claude/
+.agents
 
 .venv/
 *.egg-info

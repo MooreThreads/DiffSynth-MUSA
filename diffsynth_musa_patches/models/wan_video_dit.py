@@ -218,7 +218,10 @@ def ditblock_forward_patched(self, x, context, t_mod, freqs):
     return x
 
 def rmsnorm_forward_patched(self, x):
-    return F.rms_norm(x, self.normalized_shape, self.weight, self.eps)
+    if hasattr(self, 'normalized_shape'):
+        return F.rms_norm(x, self.normalized_shape, self.weight, self.eps)
+    else:
+        return self.forward(x)
 
 
 def apply_wan_video_dit():

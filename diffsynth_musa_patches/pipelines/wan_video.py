@@ -345,6 +345,20 @@ def model_fn_wan_video_patched(
         f -= 1
     x = dit.unpatchify(x, (f, h, w))
     return x
+
+
+def image_embedder_fused_process(self, pipe, input_image, latents, height, width, tiled, tile_size, tile_stride):
+    """Standard single-frame image embedding (extracted from WanVideoUnit_ImageEmbedderFused.process)."""
+    if input_image is None or not pipe.dit.fuse_vae_embedding_in_latents:
+        return {}
+    pipe.load_models_to_device(self.onload_model_names)
+    vae_dtype = next(pipe.vae.parameters()).dtype
+    image = pipe.preprocess_image(input_image.resize((width, height)), torch_dtype=vae_dtype).transpose(0, 1)
+    z = pipe.vae.encode([image], device=pipe.device, tiled=tiled, tile_size=tile_size, tile_stride=tile_stride)
+    latents[:, :, 0:1] = z
+    return {"latents": latents, "fuse_vae_embedding_in_latents": True, "first_frame_latents": z}
+
+
 def apply_wan_video():
     diffsynth.pipelines.wan_video.WanVideoUnit_InputVideoEmbedder.process = input_video_embedder_process_patched
     diffsynth.pipelines.wan_video.WanVideoUnit_NoiseInitializer.process = noise_initializer_process_patched
