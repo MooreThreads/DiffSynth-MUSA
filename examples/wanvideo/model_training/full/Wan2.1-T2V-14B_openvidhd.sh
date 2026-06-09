@@ -51,7 +51,7 @@ python -m accelerate.commands.accelerate_cli launch \
   --learning_rate 1e-5 \
   --num_epochs 2 \
   --remove_prefix_in_ckpt "pipe.dit." \
-  --output_path "./models/train/Wan2.1-T2V-14B-full" \
+  --output_path "./models/train/Wan2.1-T2V-14B-full-torch29" \
   --trainable_models "dit" \
   --save_steps 100 \
   --initialize_model_on_cpu \
