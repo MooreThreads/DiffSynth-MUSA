@@ -47,6 +47,7 @@ python -m accelerate.commands.accelerate_cli launch \
   --num_frames 1 \
   --dataset_repeat 1 \
   --gradient_accumulation_steps 4 \
+  --reshard_grad_accumulation \
   --model_id_with_origin_paths "/path/to/models/Wan2.1-T2V-14B:diffusion_pytorch_model*.safetensors,/path/to/models/Wan2.1-T2V-14B:models_t5_umt5-xxl-enc-bf16.pth,/path/to/models/Wan2.1-T2V-14B:Wan2.1_VAE.pth" \
   --learning_rate 1e-5 \
   --num_epochs 30 \
@@ -57,5 +58,5 @@ python -m accelerate.commands.accelerate_cli launch \
   --initialize_model_on_cpu \
   --batch_size 8 \
   --recompute_num_layers 4 \
-  --dataset_num_workers 4 \
+  --dataset_num_workers 8 \
   "$@"
