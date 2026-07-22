@@ -9,6 +9,7 @@ import time
 from tqdm import tqdm
 import diffsynth
 import contextlib
+from ..profiling import maybe_enable_profiling
 
 # Conditional MUSA detection
 try:
@@ -98,6 +99,7 @@ def launch_training_task_patched(
 
     # Scheduler with optional linear warmup
     warmup_steps = getattr(args, 'warmup_steps', 0) if args is not None else 0
+    max_train_steps = getattr(args, 'max_train_steps', None) if args is not None else None
     if warmup_steps > 0:
         def _lr_lambda(current_step):
             return min(1.0, float(current_step) / float(max(1, warmup_steps)))
@@ -280,76 +282,93 @@ def launch_training_task_patched(
 
     accum_steps = accelerator.gradient_accumulation_steps
     total_accums = (len(dataloader) // accum_steps) * num_epochs
+    if max_train_steps is not None:
+        total_accums = min(total_accums, max_train_steps)
     pbar = tqdm(total=total_accums, desc="Training")
 
-    for epoch_id in range(num_epochs):
-        dataloader_iter = iter(dataloader)
-        for _ in range(len(dataloader)):
-            # Time DataLoader data fetching
-            _dl_start = time.time()
-            data = next(dataloader_iter)
-            _synchronize_if_needed(accelerator)
-            dataloader_time = time.time() - _dl_start
+    with maybe_enable_profiling(args, global_step) as profiler:
+        for epoch_id in range(num_epochs):
+            dataloader_iter = iter(dataloader)
+            for _ in range(len(dataloader)):
+                # Time DataLoader data fetching
+                _dl_start = time.time()
+                data = next(dataloader_iter)
+                _synchronize_if_needed(accelerator)
+                dataloader_time = time.time() - _dl_start
 
-            with accelerator.accumulate(model):
-                if dataset.load_from_cache:
-                    loss = model({}, inputs=data, vae=vae, text_encoder=text_encoder, image_encoder=image_encoder)
-                else:
-                    loss = model(data, vae=vae, text_encoder=text_encoder, image_encoder=image_encoder)
-                _t_after_fwd = time.time()
-                accelerator.backward(loss)
-                _t_after_bwd = time.time()
-                dit_fwd_start = getattr(accelerator.unwrap_model(model), '_dit_fwd_start_time', time.time())
+                with accelerator.accumulate(model):
+                    if dataset.load_from_cache:
+                        loss = model({}, inputs=data, vae=vae, text_encoder=text_encoder, image_encoder=image_encoder)
+                    else:
+                        loss = model(data, vae=vae, text_encoder=text_encoder, image_encoder=image_encoder)
+                    _t_after_fwd = time.time()
+                    accelerator.backward(loss)
+                    _t_after_bwd = time.time()
+                    dit_fwd_start = getattr(accelerator.unwrap_model(model), '_dit_fwd_start_time', time.time())
 
-                vae_fwd_time = getattr(accelerator.unwrap_model(model), '_vae_fwd_time', 0.0)
-                text_enc_fwd_time = getattr(accelerator.unwrap_model(model), '_text_enc_fwd_time', 0.0)
+                    vae_fwd_time = getattr(accelerator.unwrap_model(model), '_vae_fwd_time', 0.0)
+                    text_enc_fwd_time = getattr(accelerator.unwrap_model(model), '_text_enc_fwd_time', 0.0)
 
-                vae_fwd_time = getattr(accelerator.unwrap_model(model), '_vae_fwd_time', 0.0)
-                text_enc_fwd_time = getattr(accelerator.unwrap_model(model), '_text_enc_fwd_time', 0.0)
-                if max_grad_norm is not None:
-                    accelerator.clip_grad_norm_(model.parameters(), max_grad_norm)
-                optimizer.step()
-                model_logger.on_step_end(accelerator, model, save_steps, loss=loss)
-                scheduler.step()
-                optimizer.zero_grad()
-                dit_fwd_bwd_time = time.time() - dit_fwd_start
-                pbar.set_postfix(loss=f"{loss.item():.4f}", epoch=epoch_id)
+                    vae_fwd_time = getattr(accelerator.unwrap_model(model), '_vae_fwd_time', 0.0)
+                    text_enc_fwd_time = getattr(accelerator.unwrap_model(model), '_text_enc_fwd_time', 0.0)
+                    if max_grad_norm is not None:
+                        accelerator.clip_grad_norm_(model.parameters(), max_grad_norm)
+                    optimizer.step()
+                    model_logger.on_step_end(accelerator, model, save_steps, loss=loss)
+                    scheduler.step()
+                    optimizer.zero_grad()
+                    dit_fwd_bwd_time = time.time() - dit_fwd_start
+                    pbar.set_postfix(loss=f"{loss.item():.4f}", epoch=epoch_id)
 
-                # --- Log loss ---
+                    # --- Log loss ---
+                    if accelerator.sync_gradients:
+                        # Gather loss from all ranks and compute average
+                        loss_tensor = torch.tensor([loss.item()], device=accelerator.device)
+                        gathered_losses = accelerator.gather(loss_tensor)
+                        loss_val = gathered_losses.mean().item()
+                        loss_window.append(loss_val)
+                        loss_avg = sum(loss_window) / len(loss_window)
+                        lr = optimizer.param_groups[0]['lr']
+                        # Write to CSV file every step (main process only)
+                        step_time = time.time() - step_start_time
+                        step_start_time = time.time()
+                        _uw = accelerator.unwrap_model(model)
+                        _transfer = getattr(_uw, '_transfer_time', 0.0)
+                        _units = getattr(_uw, '_units_time', 0.0)
+                        _loss_compute = getattr(_uw, '_loss_time', 0.0)
+                        _bwd_time = _t_after_bwd - _t_after_fwd
+                        if loss_log_file is not None:
+                            loss_log_file.write(f'{global_step},{loss_val:.8f},{loss_avg:.8f},{epoch_id},{step_time:.3f},{dit_fwd_bwd_time:.3f},{vae_fwd_time:.3f},{text_enc_fwd_time:.3f},{dataloader_time:.3f},{_transfer:.3f},{_units:.3f},{_loss_compute:.3f},{_bwd_time:.3f}\n')
+                            loss_log_file.flush()
+                        # Tensorboard / accelerator tracker every log_interval
+                        if global_step % log_interval == 0:
+                            accelerator.log({
+                                'train/loss': loss_val,
+                                'train/loss_avg': loss_avg,
+                                'train/learning_rate': lr,
+                                'train/epoch': epoch_id,
+                            }, step=global_step)
+                        global_step += 1
+                    # Advance once per complete training iteration, after forward,
+                    # backward, optimizer, scheduler, zero_grad, and logging.
+                    if profiler is not None:
+                        profiler.step()
+                    # --- End log loss ---
                 if accelerator.sync_gradients:
-                    # Gather loss from all ranks and compute average
-                    loss_tensor = torch.tensor([loss.item()], device=accelerator.device)
-                    gathered_losses = accelerator.gather(loss_tensor)
-                    loss_val = gathered_losses.mean().item()
-                    loss_window.append(loss_val)
-                    loss_avg = sum(loss_window) / len(loss_window)
-                    lr = optimizer.param_groups[0]['lr']
-                    # Write to CSV file every step (main process only)
-                    step_time = time.time() - step_start_time
-                    step_start_time = time.time()
-                    _uw = accelerator.unwrap_model(model)
-                    _transfer = getattr(_uw, '_transfer_time', 0.0)
-                    _units = getattr(_uw, '_units_time', 0.0)
-                    _loss_compute = getattr(_uw, '_loss_time', 0.0)
-                    _bwd_time = _t_after_bwd - _t_after_fwd
-                    if loss_log_file is not None:
-                        loss_log_file.write(f'{global_step},{loss_val:.8f},{loss_avg:.8f},{epoch_id},{step_time:.3f},{dit_fwd_bwd_time:.3f},{vae_fwd_time:.3f},{text_enc_fwd_time:.3f},{dataloader_time:.3f},{_transfer:.3f},{_units:.3f},{_loss_compute:.3f},{_bwd_time:.3f}\n')
-                        loss_log_file.flush()
-                    # Tensorboard / accelerator tracker every log_interval
-                    if global_step % log_interval == 0:
-                        accelerator.log({
-                            'train/loss': loss_val,
-                            'train/loss_avg': loss_avg,
-                            'train/learning_rate': lr,
-                            'train/epoch': epoch_id,
-                        }, step=global_step)
-                    global_step += 1
-                # --- End log loss ---
-            if accelerator.sync_gradients:
-                pbar.update(1)
-        if save_steps is None:
-            model_logger.on_epoch_end(accelerator, model, epoch_id)
-    model_logger.on_training_end(accelerator, model, save_steps)
+                    pbar.update(1)
+                    if max_train_steps is not None and global_step >= max_train_steps:
+                        break
+            reached_max_train_steps = max_train_steps is not None and global_step >= max_train_steps
+            if save_steps is None and not reached_max_train_steps:
+                model_logger.on_epoch_end(accelerator, model, epoch_id)
+            if reached_max_train_steps:
+                break
+    reached_max_train_steps = max_train_steps is not None and global_step >= max_train_steps
+    if reached_max_train_steps:
+        if accelerator.is_main_process:
+            print(f"[Training] Reached max_train_steps={max_train_steps}; skipping final checkpoint and exiting.")
+    else:
+        model_logger.on_training_end(accelerator, model, save_steps)
     pbar.close()
     # Cleanup logging
     if loss_log_file is not None:

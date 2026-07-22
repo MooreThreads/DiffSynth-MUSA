@@ -767,12 +767,16 @@ def wan_parser():
                           help="Batch size per GPU. WARNING: Video training needs huge VRAM!")
     parser.add_argument("--recompute_num_layers", type=int, default=None,
                           help="Number of layers to apply gradient checkpointing (recompute). Only the first N layers will use recompute. If None, all layers use recompute.")
+    parser.add_argument("--enable_profiling", default=False, action="store_true",
+                          help="Enable full training-loop profiling.")
     parser.add_argument("--log_interval", type=int, default=1,
                           help="Log loss every N optimizer steps.")
     parser.add_argument("--log_with", type=str, default="tensorboard",
                           help="Accelerator tracker backend: tensorboard, wandb, or none.")
     parser.add_argument("--warmup_steps", type=int, default=0,
                           help="Number of optimizer steps for linear lr warmup. 0 = no warmup.")
+    parser.add_argument("--max_train_steps", type=int, default=None,
+                          help="Stop training after this many optimizer steps. None = train for all epochs.")
     parser.add_argument("--max_grad_norm", type=float, default=None,
                           help="Max gradient norm for clipping. None = no clipping.")
     parser.add_argument("--seed", type=int, default=42,

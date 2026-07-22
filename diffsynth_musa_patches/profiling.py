@@ -25,13 +25,16 @@ except ImportError:
     _IS_MUSA = False
 
 # the number of warmup steps before the active step in each profiling cycle
-profile_freq = 4
+profile_freq = 10
 # how much memory allocation/free ops to record in memory snapshots
 MEMORY_SNAPSHOT_MAX_ENTRIES = 100000
 
 
 @contextlib.contextmanager
 def maybe_enable_profiling(args, global_step):
+    rank = torch.distributed.get_rank() if torch.distributed.is_initialized() else 0
+    world_size = torch.distributed.get_world_size() if torch.distributed.is_initialized() else 1
+
     #add tarce related centext: renll
     on_demand_profiling = int(os.getenv("KINETO_USE_DAEMON", 0))
     if on_demand_profiling == 1:
@@ -42,25 +45,25 @@ def maybe_enable_profiling(args, global_step):
         Path(rank_full_path).mkdir(parents=True, exist_ok=True)
 
         rank_pid_relation_map = {
-            "rank": torch.distributed.get_rank(),
-            "world_size": torch.distributed.get_world_size(),
+            "rank": rank,
+            "world_size": world_size,
             "pid": os.getpid(),
         }
-        rank_file = rank_full_path + "/rank" + str(torch.distributed.get_rank())
+        rank_file = rank_full_path + "/rank" + str(rank)
         with open(rank_file, "w+") as f:
             json.dump(rank_pid_relation_map, f)
     # get user defined profiler settings
-    enable_profiling = int(os.getenv("ENABLE_PROFILER", 0))
+    enable_profiling = int(getattr(args, "enable_profiling", False))
      # fetch profiler related env
     wait_steps = int(os.getenv("PROFILER_WAIT_STEPS", 0))
-    warmup_steps = int(os.getenv("PROFILER_WARMUP_STEPS", 3))
-    active_steps = int(os.getenv("PROFILER_ACTIVE_STEPS", 1))
-    repeat_num = int(os.getenv("PROFILER_REPEAT_NUM", 0))
-    profile_freq = int(os.getenv("PROFILER_FREQ", 1))
+    warmup_steps = int(os.getenv("PROFILER_WARMUP_STEPS", "3"))
+    active_steps = int(os.getenv("PROFILER_ACTIVE_STEPS", "1"))
+    repeat_num = int(os.getenv("PROFILER_REPEAT_NUM", "0"))
+    profile_freq = int(os.getenv("PROFILER_FREQ", "10"))
     current_time = datetime.now().strftime("%Y.%m.%d-%H:%M:%S")
     save_dir = os.getenv("PROFILER_SAVE_DIR", f"./profiler_result/{current_time}")
     worker_name = os.getenv(
-        "PROFILER_WORKER_NAME", "rank" + str(torch.distributed.get_rank())
+        "PROFILER_WORKER_NAME", "rank" + str(rank)
     )
     record_shapes = int(os.getenv("PROFILER_RECORD_SHAPES", 1))
     profile_memory = int(os.getenv("PROFILER_PROFILE_MEMORY", 0))
@@ -70,8 +73,6 @@ def maybe_enable_profiling(args, global_step):
 
     if enable_profiling:
         profile_freq = profile_freq
-
-        rank = torch.distributed.get_rank()
 
         def trace_handler(prof):
             curr_trace_dir_name = "iteration_" + str(prof.step_num)
@@ -108,6 +109,8 @@ def maybe_enable_profiling(args, global_step):
             with_stack=with_stack,
             with_modules=with_modules,
         ) as torch_profiler:
+            # Keep trace directory numbering aligned with resumed training.
+            torch_profiler.step_num = global_step
             yield torch_profiler
     else:
         torch_profiler = contextlib.nullcontext()
