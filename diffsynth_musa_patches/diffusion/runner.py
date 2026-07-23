@@ -149,7 +149,7 @@ def launch_training_task_patched(
         dataloader = torch.utils.data.DataLoader(
             dataset, collate_fn=lambda x: x[0], **dl_kwargs
         )
-    
+
     device_mesh = getattr(args, 'device_mesh', None) if args is not None else None
 
     # Cache mode: latents/context are pre-computed, skip VAE/text_encoder/image_encoder
@@ -212,8 +212,8 @@ def launch_training_task_patched(
             if not hasattr(model.pipe, 'image_encoder') or model.pipe.image_encoder is None:
                 model.pipe.image_encoder = None
 
-    
-    
+
+
     model, optimizer, dataloader, scheduler = accelerator.prepare(
         model, optimizer, dataloader, scheduler
     )
@@ -221,8 +221,8 @@ def launch_training_task_patched(
     # Sync pipe.device to actual device after FSDP2/DDP wrapping.
     # With --initialize_model_on_cpu, pipe.device is "cpu" but models are now on GPU.
     accelerator.unwrap_model(model).pipe.device = accelerator.device
-    
-    
+
+
     # FSDP2 explicit prefetch (only when device_mesh is provided AND DiT blocks are FSDP-wrapped)
     if device_mesh is not None and hasattr(model.pipe.dit.blocks[0], 'set_modules_to_forward_prefetch'):
         explicit_prefetch_layer_num = int(os.environ.get("FSDP_EXPLICIT_PREFETCH_LAYER_NUM", "0"))
@@ -238,8 +238,8 @@ def launch_training_task_patched(
                     continue
                 layers_to_prefetch = [model.pipe.dit.blocks[idx - j] for j in range(1, explicit_prefetch_layer_num + 1)]
                 block.set_modules_to_backward_prefetch(layers_to_prefetch)
-    
-    
+
+
     if vae is not None:
         vae.to(accelerator.device)
 
@@ -272,7 +272,7 @@ def launch_training_task_patched(
     # Accelerator tracker (requires log_with="tensorboard" when creating Accelerator)
     # e.g. accelerator = Accelerator(log_with="tensorboard", project_dir=log_dir)
     try:
-        accelerator.init_trackers("diffsynth_training", config=vars(args) if args is not None else {})
+        accelerator.init_trackers("tboards", config=vars(args) if args is not None else {})
     except Exception:
         pass
 

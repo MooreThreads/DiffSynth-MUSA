@@ -3,14 +3,13 @@
 # ============================================================
 # GPU Environment (auto-detect MUSA/CUDA) + DeepSpeed ZeRO-3
 # ============================================================
-THIS_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-PROJECT_ROOT="$(cd "${THIS_DIR}/../../../.." && pwd)"
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+PROJECT_ROOT="$(cd "${SCRIPT_DIR}/../../../.." && pwd)"
 NUM_GPUS_PER_NODE=8
-source "${THIS_DIR}/../setup_env.sh" "${NUM_GPUS_PER_NODE}" deepspeed
+source "${SCRIPT_DIR}/../setup_env.sh" "${NUM_GPUS_PER_NODE}" deepspeed
 
 # Override: setup_env.sh deepspeed mode sets zero2, we want zero3
-# (setup_env.sh overwrites SCRIPT_DIR, so use THIS_DIR saved above)
-export ACCELERATE_CONFIG="${THIS_DIR}/../accelerate_config_zero3.yaml"
+export ACCELERATE_CONFIG="${SCRIPT_DIR}/../config/accelerate_config_zero3.yaml"
 
 # ============================================================
 # Dataset Configuration

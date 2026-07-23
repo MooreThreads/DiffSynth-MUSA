@@ -11,14 +11,28 @@ source "${SCRIPT_DIR}/../setup_env.sh" "${NUM_GPUS_PER_NODE}"
 # ============================================================
 # Dataset Configuration
 # ============================================================
-DATASET_NAME="/path/to/datasets/mtwan_assets/relaion-art-train"
-DATASET_META_NAME="/path/to/datasets/mtwan_assets/datas/converted/relation_art_converted_valid.json"
+
+DATASET_PATH="/path/to/datasets/mtwan_assets/"
+DATASET_NAME="${DATASET_PATH}/relaion-art-train"
+DATASET_META_NAME="${DATASET_PATH}/relation_art_diffsynth_filtered.json"
+
+MODEL_PATH="/path/to/models/Wan2.1-T2V-14B"
+MODEL="${MODEL_PATH}:diffusion_pytorch_model*.safetensors"
+MODEL+=",${MODEL_PATH}:models_t5_umt5-xxl-enc-bf16.pth"
+MODEL+=",${MODEL_PATH}:Wan2.1_VAE.pth"
+
+DATETIME="${DATETIME:-$(date +%Y%m%d_%H%M%S)}"
+OUTPUT_PATH="${SCRIPT_DIR}/outputs/Wan2.1-T2I-14B_relation_art-full/${DATETIME}"
+LOG_PATH="${SCRIPT_DIR}/logs/Wan2.1-T2I-14B_relation_art-full/${DATETIME}.log"
 
 echo "=============================================="
-echo "Dataset Configuration"
+echo "Training information:"
 echo "=============================================="
 echo "  - Base path: $DATASET_NAME"
 echo "  - Metadata: $DATASET_META_NAME"
+echo "  - Model: $MODEL"
+echo "  - Output path: $OUTPUT_PATH"
+echo "  - Log path: $LOG_PATH"
 echo "=============================================="
 
 source "${PROJECT_ROOT}/.venv/bin/activate"
@@ -29,7 +43,9 @@ export NODE_RANK="${NODE_RANK:-0}"
 export MASTER_ADDR="${MASTER_ADDR:-127.0.0.1}"
 export MASTER_PORT="${MASTER_PORT:-29500}"
 
-python -m accelerate.commands.accelerate_cli launch \
+mkdir -p "$(dirname "$LOG_PATH")"
+
+nohup python -m accelerate.commands.accelerate_cli launch \
   --config_file "$ACCELERATE_CONFIG" \
   --num_processes "$((NNODES * NUM_GPUS_PER_NODE))" \
   --num_machines "${NNODES}" \
@@ -48,15 +64,18 @@ python -m accelerate.commands.accelerate_cli launch \
   --dataset_repeat 1 \
   --gradient_accumulation_steps 4 \
   --reshard_grad_accumulation \
-  --model_id_with_origin_paths "/path/to/models/Wan2.1-T2V-14B:diffusion_pytorch_model*.safetensors,/path/to/models/Wan2.1-T2V-14B:models_t5_umt5-xxl-enc-bf16.pth,/path/to/models/Wan2.1-T2V-14B:Wan2.1_VAE.pth" \
+  --model_id_with_origin_paths "$MODEL" \
   --learning_rate 1e-5 \
   --num_epochs 30 \
   --remove_prefix_in_ckpt "pipe.dit." \
-  --output_path "./models/train/Wan2.1-T2I-14B_relation_art-full" \
+  --output_path "$OUTPUT_PATH" \
   --trainable_models "dit" \
   --save_steps 100 \
   --initialize_model_on_cpu \
   --batch_size 8 \
-  --recompute_num_layers 4 \
+  --recompute_num_layers 6 \
   --dataset_num_workers 8 \
-  "$@"
+  "$@" >"$LOG_PATH" 2>&1 &
+
+TRAIN_PID=$!
+echo "Training started in background (PID: ${TRAIN_PID})"

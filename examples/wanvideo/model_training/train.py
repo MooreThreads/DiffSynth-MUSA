@@ -194,8 +194,8 @@ class WanTrainingModule(DiffusionTrainingModule):
             audio_processor_config = self.parse_path_or_model_id(audio_processor_path)
             self.pipe = WanVideoPipeline.from_pretrained(torch_dtype=torch.bfloat16, device=device, model_configs=model_configs, tokenizer_config=tokenizer_config, audio_processor_config=audio_processor_config)
         self.pipe = self.split_pipeline_units(task, self.pipe, trainable_models, lora_base_model)
-        
-        
+
+
         # Training mode
         self.switch_pipe_to_training_mode(
             self.pipe, trainable_models,
@@ -203,7 +203,7 @@ class WanTrainingModule(DiffusionTrainingModule):
             preset_lora_path, preset_lora_model,
             task=task,
         )
-        
+
         # Store other configs
         self.use_gradient_checkpointing = use_gradient_checkpointing
         self.use_gradient_checkpointing_offload = use_gradient_checkpointing_offload
@@ -221,7 +221,7 @@ class WanTrainingModule(DiffusionTrainingModule):
         self.max_timestep_boundary = max_timestep_boundary
         self.min_timestep_boundary = min_timestep_boundary
         self.recompute_num_layers = recompute_num_layers
-        
+
     def parse_extra_inputs(self, data, extra_inputs, inputs_shared):
         for extra_input in extra_inputs:
             if extra_input == "input_image":
@@ -590,7 +590,7 @@ class WanTrainingModule(DiffusionTrainingModule):
             if unit.__class__.__name__ == "WanVideoUnit_PromptEmbedder":
                 return i
         return None
-    
+
     def _get_single_sample_inputs(self, data):
         """Process a single sample and return inputs tuple."""
         inputs_posi = {"prompt": data["prompt"]}
@@ -802,15 +802,14 @@ if __name__ == "__main__":
         print(f"[Info] Recommended: batch_size={args.batch_size}, height={args.height}, width={args.width}, num_frames={args.num_frames}")
 
     # Derive log_dir from output_path so user doesn't need to specify separately
-    args.log_dir = os.path.join(args.output_path, "logs")
-    os.makedirs(args.log_dir, exist_ok=True)
+    os.makedirs(args.output_path, exist_ok=True)
 
     # Build Accelerator with tracker support (Method 2: accelerator.log)
     log_with = args.log_with if args.log_with.lower() != "none" else None
     accelerator = accelerate.Accelerator(
         gradient_accumulation_steps=args.gradient_accumulation_steps,
         log_with=log_with,
-        project_dir=args.log_dir,
+        project_dir=args.output_path,
         kwargs_handlers=[accelerate.DistributedDataParallelKwargs(find_unused_parameters=args.find_unused_parameters)],
     )
 
@@ -890,7 +889,7 @@ if __name__ == "__main__":
         model_arch=args.model_arch,
     )
     model_logger = ModelLogger(
-        args.output_path,
+        os.path.join(args.output_path, "models"),
         remove_prefix_in_ckpt=args.remove_prefix_in_ckpt,
     )
     # Import runner to get the patched launch_training_task (if patch was applied)

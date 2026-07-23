@@ -343,13 +343,16 @@ source examples/wanvideo/model_training/setup_env.sh 8
 # - CUDA: CUDA_VISIBLE_DEVICES, NCCL_*, PYTORCH_CUDA_ALLOC_CONF
 ```
 
-**中文** — `setup_env.sh` 和 `accelerate_config_fsdp2.yaml` 位于 `model_training/` 目录下，由 `full/` 和 `lora/` 下的训练脚本共享引用：
+**中文** — `setup_env.sh` 位于 `model_training/` 目录下，Accelerate 配置位于其 `config/` 子目录中，由 `full/` 和 `lora/` 下的训练脚本共享引用：
 
 ```
 examples/wanvideo/model_training/
 ├── setup_env.sh                    # 共享环境配置脚本 / Shared env setup
-├── accelerate_config_fsdp2.yaml    # 共享 FSDP2 配置 / Shared FSDP2 config
-├── multi_nodes_training.sh                   # 多机训练启动脚本 / Multi-node launcher
+├── config/                         # Accelerate 配置 / Accelerate configs
+│   ├── accelerate_config_fsdp2.yaml
+│   ├── accelerate_config_zero2.yaml
+│   └── accelerate_config_zero3.yaml
+├── multi_nodes_training.sh         # 多机训练启动脚本 / Multi-node launcher
 ├── train.py
 ├── full/                           # 全参数训练脚本 / Full-parameter training
 │   ├── Wan2.1-T2V-1.3B.sh
@@ -359,7 +362,7 @@ examples/wanvideo/model_training/
     └── ...
 ```
 
-**English** — `setup_env.sh` and `accelerate_config_fsdp2.yaml` reside in the `model_training/` directory and are shared by training scripts under `full/` and `lora/`:
+**English** — `setup_env.sh` resides in `model_training/`, while the Accelerate configurations reside in its `config/` subdirectory. They are shared by training scripts under `full/` and `lora/`.
 
 ### 7.2 准备数据集 / Prepare Dataset
 
