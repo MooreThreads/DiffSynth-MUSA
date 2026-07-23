@@ -25,15 +25,12 @@ DATETIME="${DATETIME:-$(date +%Y%m%d_%H%M%S)}"
 OUTPUT_PATH="${SCRIPT_DIR}/outputs/Wan2.1-T2I-14B_relation_art-full/${DATETIME}"
 LOG_PATH="${SCRIPT_DIR}/logs/Wan2.1-T2I-14B_relation_art-full/${DATETIME}.log"
 
-echo "=============================================="
 echo "Training information:"
-echo "=============================================="
-echo "  - Base path: $DATASET_NAME"
-echo "  - Metadata: $DATASET_META_NAME"
-echo "  - Model: $MODEL"
-echo "  - Output path: $OUTPUT_PATH"
-echo "  - Log path: $LOG_PATH"
-echo "=============================================="
+echo -e "\033[32m  - Base path: $DATASET_NAME\033[0m"
+echo -e "\033[32m  - Metadata: $DATASET_META_NAME\033[0m"
+echo -e "\033[32m  - Model: $MODEL\033[0m"
+echo -e "\033[32m  - Output path: $OUTPUT_PATH\033[0m"
+echo -e "\033[32m  - Log path: $LOG_PATH\033[0m"
 
 source "${PROJECT_ROOT}/.venv/bin/activate"
 
@@ -73,9 +70,9 @@ nohup python -m accelerate.commands.accelerate_cli launch \
   --save_steps 100 \
   --initialize_model_on_cpu \
   --batch_size 8 \
-  --recompute_num_layers 6 \
+  --recompute_num_layers 4 \
   --dataset_num_workers 8 \
   "$@" >"$LOG_PATH" 2>&1 &
 
 TRAIN_PID=$!
-echo "Training started in background (PID: ${TRAIN_PID})"
+echo -e "\033[33m Training started in background (PID: ${TRAIN_PID})\033[0m"

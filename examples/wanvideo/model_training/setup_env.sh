@@ -34,18 +34,22 @@ SETUP_ENV_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # --- Select accelerate config by mode ---
 case "$MODE" in
     deepspeed)
-        export ACCELERATE_CONFIG="${SETUP_ENV_DIR}/accelerate_config_zero2.yaml"
+        export ACCELERATE_CONFIG="${SETUP_ENV_DIR}/config/accelerate_config_zero2.yaml"
         ;;
     fsdp2|*)
-        export ACCELERATE_CONFIG="${SETUP_ENV_DIR}/accelerate_config_fsdp2.yaml"
+        export ACCELERATE_CONFIG="${SETUP_ENV_DIR}/config/accelerate_config_fsdp2.yaml"
         ;;
 esac
 
+if [ ! -f "${ACCELERATE_CONFIG}" ]; then
+    echo "Configuration file not found: ${ACCELERATE_CONFIG}" >&2
+    return 1 2>/dev/null || exit 1
+fi
 
-echo "=============================================="
+
 echo "env information:"
-echo "GPU Backend: $ACCELERATOR_BACKEND"
-echo "Distributed Mode: $MODE"
+echo -e "\033[34m  - GPU Backend: $ACCELERATOR_BACKEND\033[0m"
+echo -e "\033[34m  - Distributed Mode: $MODE\033[0m"
 
 if [ "$ACCELERATOR_BACKEND" = "musa" ]; then
     # ============================================================
@@ -73,7 +77,7 @@ if [ "$ACCELERATOR_BACKEND" = "musa" ]; then
         export FSDP_EXPLICIT_PREFETCH_LAYER_NUM=2
     fi
 
-    echo "MUSA_VISIBLE_DEVICES=$MUSA_VISIBLE_DEVICES"
+    echo -e "\033[34m  - MUSA_VISIBLE_DEVICES=$MUSA_VISIBLE_DEVICES\033[0m"
 
 else
     # ============================================================
@@ -88,10 +92,9 @@ else
         export FSDP_EXPLICIT_PREFETCH_LAYER_NUM=2
     fi
 
-    echo "CUDA_VISIBLE_DEVICES=$CUDA_VISIBLE_DEVICES"
+    echo -e "\033[34m  - CUDA_VISIBLE_DEVICES=$CUDA_VISIBLE_DEVICES\033[0m"
 
 fi
 
-echo "NUM_GPUS=$NUM_GPUS"
-echo "ACCELERATE_CONFIG=$ACCELERATE_CONFIG"
-echo "=============================================="
+echo -e "\033[34m  - NUM_GPUS=$NUM_GPUS\033[0m"
+echo -e "\033[34m  - ACCELERATE_CONFIG=$ACCELERATE_CONFIG\033[0m"
