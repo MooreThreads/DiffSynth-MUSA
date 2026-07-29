@@ -67,7 +67,7 @@ nohup python -m accelerate.commands.accelerate_cli launch \
   --remove_prefix_in_ckpt "pipe.dit." \
   --output_path "$OUTPUT_PATH" \
   --trainable_models "dit" \
-  --save_steps 100 \
+  --save_steps 1000000 \
   --initialize_model_on_cpu \
   --batch_size 8 \
   --recompute_num_layers 4 \

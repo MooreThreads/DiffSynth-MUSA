@@ -75,6 +75,8 @@ if [ "$ACCELERATOR_BACKEND" = "musa" ]; then
         export TORCH_MUSA_FSDP2_ENABLE_CE_COMM=1
         export TORCH_MUSA_FSDP2_OVERLAP_LEVEL=2
         export FSDP_EXPLICIT_PREFETCH_LAYER_NUM=2
+        #export ENABLE_INTRA_NODE_COMM=1
+        #export TORCH_CPP_LOG_LEVEL=INFO
     fi
 
     echo -e "\033[34m  - MUSA_VISIBLE_DEVICES=$MUSA_VISIBLE_DEVICES\033[0m"
