@@ -123,7 +123,7 @@ class RoPEQInplaceBatchNonVarlen(torch.autograd.Function):
         )
         # x.data[..., split_start:split_end] = y # Using `tensor.data` does not affect `tensor._version`.
         x[..., split_start:split_end] = y.transpose(0,1)
-        
+
         return x
 
     @staticmethod
@@ -147,7 +147,7 @@ def fused_rope_apply(qk, freqs_all, num_heads):
     """单独的 RoPE 函数，可以被编译"""
     return RoPEQInplaceBatchNonVarlen.apply(
         rearrange(qk, "b s (n d) -> b s n d", n=num_heads),
-        freqs_all, 
+        freqs_all,
         (0, freqs_all.shape[-1], True, False)
     ).flatten(2)
 

@@ -478,8 +478,19 @@ class WanTrainingModule(DiffusionTrainingModule):
         }
 
         # DiT forward
-        self._dit_fwd_start_time = time.time()
+        dit_model = self.pipe.dit
+        patch_size = tuple(dit_model.patch_size)
+        latent_grid = tuple(int(size) // int(patch) for size, patch in zip(latents.shape[-3:], patch_size))
+        self._mfu_batch_size = int(latents.shape[0])
+        self._mfu_sequence_length = latent_grid[0] * latent_grid[1] * latent_grid[2]
+        self._mfu_context_length = int(context.shape[1])
+        if getattr(dit_model, "has_image_input", False) and clip_feature is not None:
+            self._mfu_context_length += int(clip_feature.shape[1])
+        diffsynth_musa_patches.synchronize_if_needed()
+        dit_fwd_start_time = time.perf_counter()
         noise_pred = self.pipe.model_fn(**models, **batch_inputs)
+        diffsynth_musa_patches.synchronize_if_needed()
+        self._dit_fwd_time = time.perf_counter() - dit_fwd_start_time
 
         return {
             "noise_pred": noise_pred,
@@ -543,19 +554,15 @@ class WanTrainingModule(DiffusionTrainingModule):
             first_frames = [video[0] for video in videos_list]
 
         # ========== Step 1: VAE Encode ==========
-        self._vae_fwd_start_time = time.time()
         with torch.no_grad():
             vae_outputs = self.step_vae_encode(videos_list, vae, tiled=False, first_frames=first_frames)
             latents = vae_outputs["latents"]
             num_frames = vae_outputs["num_frames"]
             y = vae_outputs.get("y", None)
-        self._vae_fwd_time = time.time() - self._vae_fwd_start_time
 
         # ========== Step 2: Text Encode ==========
-        self._text_enc_fwd_start_time = time.time()
         with torch.no_grad():
             context = self.step_text_encode(prompts, text_encoder)
-        self._text_enc_fwd_time = time.time() - self._text_enc_fwd_start_time
 
         # ========== Step 2b: Image Encode (I2V only) ==========
         clip_feature = None
@@ -694,9 +701,6 @@ class WanTrainingModule(DiffusionTrainingModule):
         inputs_shared.setdefault("use_gradient_checkpointing_offload", self.use_gradient_checkpointing_offload)
         inputs_shared.setdefault("recompute_num_layers", self.recompute_num_layers)
 
-        # Initialize timing defaults (cache mode may skip VAE/text encoder)
-        self._vae_fwd_time = 0.0
-        self._text_enc_fwd_time = 0.0
         self._dit_fwd_start_time = time.time()
 
         # ========== Training: full pipeline with DiT ==========
@@ -722,16 +726,7 @@ class WanTrainingModule(DiffusionTrainingModule):
 
             _t1 = time.time()
             for unit in self.pipe.units:
-                unit_name = unit.__class__.__name__
-                if "InputVideoEmbedder" in unit_name or "ImageEmbedderVAE" in unit_name:
-                    self._vae_fwd_start_time = time.time()
-                elif "PromptEmbedder" in unit_name:
-                    self._text_enc_fwd_start_time = time.time()
                 inputs = self.pipe.unit_runner(unit, self.pipe, *inputs)
-                if "InputVideoEmbedder" in unit_name or "ImageEmbedderVAE" in unit_name:
-                    self._vae_fwd_time = time.time() - self._vae_fwd_start_time
-                elif "PromptEmbedder" in unit_name:
-                    self._text_enc_fwd_time = time.time() - self._text_enc_fwd_start_time
             self._units_time = time.time() - _t1
 
             self._dit_fwd_start_time = time.time()
@@ -787,6 +782,14 @@ def wan_parser():
 
 
 if __name__ == "__main__":
+    if False:
+        import debugpy
+        base_port = 5001
+        rank = int(os.getenv("RANK"))
+        debugpy.listen(("0.0.0.0", base_port + rank))
+        print("Waiting for debugger to attach...", os.getpid())
+        debugpy.wait_for_client()
+
     parser = wan_parser()
     args = parser.parse_args()
 

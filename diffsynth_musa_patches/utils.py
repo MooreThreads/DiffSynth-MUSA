@@ -69,7 +69,7 @@ class NoColor:
     cyan = ""
     white = ""
     reset = ""
-    
+
 def wan_dit_flops(B, L, S=512, h=5120, ffn_dim=13824, num_layers=40, factor=3):
     flops_per_layer = 12 * B * L * h * h + 4 * B * S * h * h + 4 * B * L * L * h + 4 * B * L * S * h + 4 * B * L * ffn_dim * h
     return factor * num_layers * flops_per_layer

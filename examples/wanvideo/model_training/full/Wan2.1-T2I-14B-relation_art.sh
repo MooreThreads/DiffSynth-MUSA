@@ -39,6 +39,7 @@ export NNODES="${NNODES:-1}"
 export NODE_RANK="${NODE_RANK:-0}"
 export MASTER_ADDR="${MASTER_ADDR:-127.0.0.1}"
 export MASTER_PORT="${MASTER_PORT:-29500}"
+export PROFILER_SAVE_DIR="${SCRIPT_DIR}/profiler_result/Wan2.1-T2I-14B_relation_art-full/${DATETIME}"
 
 mkdir -p "$(dirname "$LOG_PATH")"
 
@@ -73,6 +74,8 @@ nohup python -m accelerate.commands.accelerate_cli launch \
   --recompute_num_layers 4 \
   --dataset_num_workers 8 \
   "$@" >"$LOG_PATH" 2>&1 &
+
+# --enable_profiling \
 
 TRAIN_PID=$!
 echo -e "\033[33m Training started in background (PID: ${TRAIN_PID})\033[0m"

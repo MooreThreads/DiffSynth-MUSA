@@ -17,6 +17,14 @@ def _is_musa_available():
 IS_MUSA = _is_musa_available()
 
 
+def synchronize_if_needed():
+    """Synchronize the active accelerator for accurate device timings."""
+    if IS_MUSA:
+        torch.musa.synchronize()
+    else:
+        torch.cuda.synchronize()
+
+
 def patch_before_import_diffsynth():
     from .models import wan_video_dit
     from .pipelines import wan_video
