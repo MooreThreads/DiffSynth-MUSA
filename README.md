@@ -58,9 +58,11 @@ The patch uses a **dual-backend adaptive** design: it automatically detects the 
 | MUSA Toolkit | 4.3.3 | 含 mcc、mublas、mufft、murand、musolver 等库 |
 | mccl | compatible with torch_musa | 摩尔线程集合通信库 |
 | Python | 3.10 | / |
-| PyTorch | 2.7.1 | commit: `e2d141dbde55c2a4370fac5165b0561b6af4798b` |
-| torch_musa | 2.7.1 | commit: `9f1bb312567dde50f75fb2c86c74d40ad794a08e` |
-| DiffSynth-Studio | 2.0.11 | uv 安装 / uv install |
+| PyTorch | 2.11.0.post1 | 由 MUSA 基础镜像提供 / supplied by the MUSA base image |
+| torch_musa | 2.11.0.post1+992a118 | 由 MUSA 基础镜像提供 / supplied by the MUSA base image |
+| accelerate | 1.14.0 | `requirements.txt` |
+| DiffSynth-Studio | 2.1.0 | uv 安装 / uv install |
+| torchaudio | 2.9.1+cpu | 当前环境使用 CPU wheel / CPU wheel in the current environment |
 | uv | latest | Python 包管理器 |
 
 **中文** — 已验证的 MUSA 驱动及工具链版本：
@@ -118,7 +120,7 @@ cat /usr/local/musa/version.json
 |------|----------|------|
 | Python | >= 3.10 | / |
 | PyTorch | >= 2.7 | CUDA 版本 |
-| DiffSynth-Studio | 2.0.11 | uv 安装 / uv install |
+| DiffSynth-Studio | 2.1.0 | uv 安装 / uv install |
 
 ---
 
@@ -131,9 +133,9 @@ docker run -it --privileged --name <container_name> --env MTHREADS_VISIBLE_DEVIC
 ```
 
 
-**中文** — 推荐使用以上基础镜像，已包含 MUSA DDK 4.3.5、torch_musa 2.7.1 及相关依赖，无需从零构建 torch_musa。
+**中文** — 推荐使用以上基础镜像，已包含 MUSA DDK 4.3.5、torch_musa 2.11.0.post1 及相关依赖，无需从零构建 torch_musa。
 
-**English** — The base image above includes MUSA DDK 4.3.5, torch_musa 2.7.1 and related dependencies pre-installed. No need to build torch_musa from scratch.
+**English** — The base image above includes MUSA DDK 4.3.5, torch_musa 2.11.0.post1 and related dependencies pre-installed. No need to build torch_musa from scratch.
 
 ### 4.1 完整安装（MUSA 环境）/ Full Installation (MUSA)
 
@@ -162,8 +164,8 @@ source .venv/bin/activate
 
 # ========== Step 5: 安装依赖 ==========
 # Step 5: Install Dependencies
-# requirements.txt 中包含 diffsynth==2.0.11，无需单独克隆官方仓库
-# requirements.txt includes diffsynth==2.0.11, no need to clone the official repo separately
+# requirements.txt 中包含 diffsynth==2.1.0，无需单独克隆官方仓库
+# requirements.txt includes diffsynth==2.1.0, no need to clone the official repo separately
 uv pip install --no-deps -r requirements.txt --index-strategy unsafe-best-match
 ```
 
