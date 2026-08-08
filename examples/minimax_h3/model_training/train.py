@@ -12,7 +12,7 @@ import accelerate
 import numpy as np
 import torch
 import torch.nn.functional as F
-from accelerate.utils import DistributedType, set_seed
+from accelerate.utils import set_seed
 from tqdm import tqdm
 
 
@@ -30,6 +30,7 @@ from diffsynth_musa_patches.diffusion.runner import (
     MFUAccumulator,
 )
 from diffsynth_musa_patches.model_flops import minimax_h3_dit_flops
+from diffsynth_musa_patches.optim import create_adamw
 from diffsynth_musa_patches.profiling import maybe_enable_profiling
 
 from diffsynth.core import ModelConfig, UnifiedDataset
@@ -368,16 +369,15 @@ def launch_h3_training_task(accelerator, dataset, model, model_logger, args):
         with open(os.path.join(args.output_path, "training_args.json"), "w", encoding="utf-8") as handle:
             json.dump(vars(args), handle, indent=2, ensure_ascii=False, default=str)
 
-    optimizer_kwargs = {}
-    if accelerator.distributed_type == DistributedType.FSDP:
-        # The 33B DiT leaves too little room for AdamW's foreach temporary
-        # tensor list on 80GB devices. Keep Wan/DeepSpeed behavior unchanged.
-        optimizer_kwargs["foreach"] = False
-    optimizer = torch.optim.AdamW(
+    # FusedAdamW avoids the regular AdamW foreach path that previously OOMed
+    # this 33B FSDP2 run in torch._foreach_sqrt. Its API has no foreach kwarg;
+    # foreach=False applies only if the fused MUSA optimizer is unavailable.
+    optimizer = create_adamw(
         model.trainable_modules(),
         lr=args.learning_rate,
         weight_decay=args.weight_decay,
-        **optimizer_kwargs,
+        use_musa_fused=diffsynth_musa_patches.IS_MUSA,
+        foreach=False,
     )
     scheduler = torch.optim.lr_scheduler.ConstantLR(optimizer)
     dataloader_generator = torch.Generator()

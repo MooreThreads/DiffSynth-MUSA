@@ -13,6 +13,7 @@ from tqdm import tqdm
 import diffsynth
 import contextlib
 from ..profiling import maybe_enable_profiling
+from ..optim import create_adamw
 
 _MFU_PEAK_TFLOPS_PER_DEVICE = BF16_PEAK_TFLOPS_PER_DEVICE
 
@@ -145,22 +146,16 @@ def launch_training_task_patched(
         print("[Patch] Applying Accelerator.no_sync patch (set_requires_all_reduce)")
         patch_accelerator_no_sync()
 
-    # Use FusedAdamW on MUSA / fused AdamW on CUDA for better performance
-    if IS_MUSA:
-        import torch_musa.optim
-        # optimizer = torch_musa.optim.FusedAdamW(
-        optimizer = torch.optim.AdamW(
-            model.trainable_modules(),
-            lr=learning_rate,
-            weight_decay=weight_decay
-        )
-    else:
-        optimizer = torch.optim.AdamW(
-            model.trainable_modules(),
-            lr=learning_rate,
-            weight_decay=weight_decay,
-            fused=True,
-        )
+    # MUSA FusedAdamW has no foreach kwarg; foreach=False is used by the
+    # regular AdamW fallback to avoid large foreach temporaries.
+    optimizer = create_adamw(
+        model.trainable_modules(),
+        lr=learning_rate,
+        weight_decay=weight_decay,
+        use_musa_fused=IS_MUSA,
+        use_torch_fused=not IS_MUSA,
+        foreach=False,
+    )
 
     # Scheduler with optional linear warmup
     warmup_steps = getattr(args, 'warmup_steps', 0) if args is not None else 0
