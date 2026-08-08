@@ -1,0 +1,43 @@
+# Accelerate FSDP2 configuration for MiniMax-H3 DiT full training.
+# Qwen text preprocessing remains manually sharded with torch.distributed.fsdp
+# and is independent of this training-time wrapper.
+compute_environment: LOCAL_MACHINE
+debug: false
+distributed_type: FSDP
+downcast_bf16: 'no'
+enable_cpu_affinity: false
+machine_rank: 0
+main_training_function: main
+# Keep the same Accelerate 1.12 BF16 mixed-precision policy used by Wan.
+mixed_precision: bf16
+num_machines: 1
+num_processes: 8
+rdzv_backend: static
+same_network: true
+tpu_env: []
+tpu_use_cluster: false
+tpu_use_sudo: false
+use_cpu: false
+
+fsdp_config:
+  fsdp_auto_wrap_policy: TRANSFORMER_BASED_WRAP
+  # Load the BF16 checkpoint on CPU/meta. Accelerate 1.12 shards it first and
+  # performs its FP32 optimizer-parameter upcast only on the resulting shards.
+  fsdp_cpu_ram_efficient_loading: true
+  fsdp_forward_prefetch: false
+  fsdp_version: 2
+  fsdp_offload_params: false
+  fsdp_reshard_after_forward: true
+  fsdp_sharding_strategy: FULL_SHARD
+  fsdp_state_dict_type: SHARDED_STATE_DICT
+  # Wrap the DiT root as its own FSDP unit so Accelerate 1.12's BF16 policy
+  # covers projections/final_layer outside the repeated block containers.
+  fsdp_transformer_layer_cls_to_wrap: MiniMaxH3DiT,MiniMaxH3DiTBlock,MiniMaxH3TokenRefinerBlock
+
+parallelism_config:
+  dp_replicate_size: 1
+  dp_shard_size: 8
+  cp_size: 1
+
+main_process_port: 58889
+main_process_ip: 127.0.0.1

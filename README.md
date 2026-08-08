@@ -60,7 +60,7 @@ The patch uses a **dual-backend adaptive** design: it automatically detects the 
 | Python | 3.10 | / |
 | PyTorch | 2.11.0.post1 | 由 MUSA 基础镜像提供 / supplied by the MUSA base image |
 | torch_musa | 2.11.0.post1+992a118 | 由 MUSA 基础镜像提供 / supplied by the MUSA base image |
-| accelerate | 1.14.0 | `requirements.txt` |
+| accelerate | 1.12.0 | `requirements.txt` |
 | DiffSynth-Studio | 2.1.0 | uv 安装 / uv install |
 | torchaudio | 2.9.1+cpu | 当前环境使用 CPU wheel / CPU wheel in the current environment |
 | uv | latest | Python 包管理器 |

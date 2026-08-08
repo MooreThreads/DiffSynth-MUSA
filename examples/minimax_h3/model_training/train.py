@@ -9,6 +9,7 @@ import warnings
 import accelerate
 import torch
 import torch.nn.functional as F
+from accelerate.utils import DistributedType
 from tqdm import tqdm
 
 
@@ -312,18 +313,24 @@ def launch_h3_data_process_task(accelerator, dataset, model, model_logger, args)
     accelerator.wait_for_everyone()
 
 
-def launch_h3_zero3_training_task(accelerator, dataset, model, model_logger, args):
-    """Train the H3 DiT with Accelerate/DeepSpeed ZeRO-3."""
+def launch_h3_training_task(accelerator, dataset, model, model_logger, args):
+    """Train the H3 DiT through the distributed backend selected by Accelerate."""
 
     os.makedirs(args.output_path, exist_ok=True)
     if accelerator.is_main_process:
         with open(os.path.join(args.output_path, "training_args.json"), "w", encoding="utf-8") as handle:
             json.dump(vars(args), handle, indent=2, ensure_ascii=False, default=str)
 
+    optimizer_kwargs = {}
+    if accelerator.distributed_type == DistributedType.FSDP:
+        # The 33B DiT leaves too little room for AdamW's foreach temporary
+        # tensor list on 80GB devices. Keep Wan/DeepSpeed behavior unchanged.
+        optimizer_kwargs["foreach"] = False
     optimizer = torch.optim.AdamW(
         model.trainable_modules(),
         lr=args.learning_rate,
         weight_decay=args.weight_decay,
+        **optimizer_kwargs,
     )
     scheduler = torch.optim.lr_scheduler.ConstantLR(optimizer)
     dataloader = torch.utils.data.DataLoader(
@@ -482,7 +489,7 @@ def main():
     if args.task == "sft:data_process":
         launch_h3_data_process_task(accelerator, dataset, model, model_logger, args)
     elif args.task in ("sft", "sft:train"):
-        launch_h3_zero3_training_task(accelerator, dataset, model, model_logger, args)
+        launch_h3_training_task(accelerator, dataset, model, model_logger, args)
     else:
         raise ValueError(f"Unsupported task: {args.task}")
 
