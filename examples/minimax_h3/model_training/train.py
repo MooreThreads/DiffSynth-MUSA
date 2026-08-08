@@ -1,15 +1,18 @@
 import argparse
+import functools
 import importlib
 import json
 import os
+import random
 import sys
 import time
 import warnings
 
 import accelerate
+import numpy as np
 import torch
 import torch.nn.functional as F
-from accelerate.utils import DistributedType
+from accelerate.utils import DistributedType, set_seed
 from tqdm import tqdm
 
 
@@ -22,6 +25,12 @@ from diffsynth_musa_patches.core.data.minimax_h3 import LoadMiniMaxH3Audio
 from diffsynth_musa_patches.fsdp.shard_minimax_h3_text_encoder_fsdp2 import (
     shard_minimax_h3_text_encoder_fsdp2,
 )
+from diffsynth_musa_patches.diffusion.runner import (
+    BF16_PEAK_TFLOPS_PER_DEVICE,
+    MFUAccumulator,
+)
+from diffsynth_musa_patches.model_flops import minimax_h3_dit_flops
+from diffsynth_musa_patches.profiling import maybe_enable_profiling
 
 from diffsynth.core import ModelConfig, UnifiedDataset
 from diffsynth.core.data.operators import ToAbsolutePath
@@ -42,6 +51,15 @@ os.environ["TOKENIZERS_PARALLELISM"] = "false"
 MINIMAX_H3_FRAME_RATE = 24
 MINIMAX_H3_TIME_DIVISION_FACTOR = 17
 MINIMAX_H3_TIME_DIVISION_REMAINDER = 5
+# Compatibility alias for callers that imported the previous runner constant.
+MINIMAX_H3_BF16_PEAK_TFLOPS_PER_DEVICE = BF16_PEAK_TFLOPS_PER_DEVICE
+
+
+def _seed_dataloader_worker(worker_id, base_seed):
+    worker_seed = int(base_seed) + int(worker_id)
+    random.seed(worker_seed)
+    np.random.seed(worker_seed % (2**32))
+    torch.manual_seed(worker_seed)
 
 
 def _encode_audio_waveform_without_torchaudio(pipe, waveform, sample_rate):
@@ -250,7 +268,36 @@ class MiniMaxH3TrainingModule(DiffusionTrainingModule):
         inputs = self.transfer_data_to_device(inputs, self.pipe.device, self.pipe.torch_dtype)
         for unit in self.pipe.units:
             inputs = self.pipe.unit_runner(unit, self.pipe, *inputs)
-        return self.task_to_loss[self.task](self.pipe, *inputs)
+        if self.task not in ("sft", "sft:train"):
+            return self.task_to_loss[self.task](self.pipe, *inputs)
+
+        packed = next(
+            (
+                branch["packed"]
+                for branch in inputs
+                if isinstance(branch, dict) and "packed" in branch
+            ),
+            None,
+        )
+        if packed is None or int(packed.get("seq_len", 0)) <= 0:
+            raise RuntimeError("H3 MFU requires a positive runtime packed sequence length.")
+        self._mfu_sequence_length = int(packed["seq_len"])
+
+        original_model_fn = self.pipe.model_fn
+
+        def timed_model_fn(*args, **kwargs):
+            diffsynth_musa_patches.synchronize_if_needed()
+            dit_fwd_start = time.perf_counter()
+            output = original_model_fn(*args, **kwargs)
+            diffsynth_musa_patches.synchronize_if_needed()
+            self._dit_fwd_time = time.perf_counter() - dit_fwd_start
+            return output
+
+        self.pipe.model_fn = timed_model_fn
+        try:
+            return self.task_to_loss[self.task](self.pipe, *inputs)
+        finally:
+            self.pipe.model_fn = original_model_fn
 
 
 def _make_device_mesh(accelerator):
@@ -333,59 +380,126 @@ def launch_h3_training_task(accelerator, dataset, model, model_logger, args):
         **optimizer_kwargs,
     )
     scheduler = torch.optim.lr_scheduler.ConstantLR(optimizer)
+    dataloader_generator = torch.Generator()
+    dataloader_generator.manual_seed(args.seed)
     dataloader = torch.utils.data.DataLoader(
         dataset,
         shuffle=True,
         collate_fn=lambda batch: batch[0],
         num_workers=args.dataset_num_workers,
+        generator=dataloader_generator,
+        worker_init_fn=functools.partial(_seed_dataloader_worker, base_seed=args.seed),
     )
+
+    dit_model = model.pipe.dit
+    hidden_size = int(dit_model.hidden_size)
+    ffn_hidden_size = int(dit_model.blocks[0].mlp.fc1.out_features // 2)
+    num_layers = len(dit_model.blocks)
+    mfu_accumulator = MFUAccumulator()
+    if accelerator.is_main_process:
+        print(
+            "[MFUConfig] "
+            f"hidden_size={hidden_size}, ffn_hidden_size={ffn_hidden_size}, "
+            f"num_layers={num_layers}, factor=3, "
+            f"peak_per_device={BF16_PEAK_TFLOPS_PER_DEVICE:.1f} TFLOPS, "
+            "sequence_length=runtime_packed_seq_len, "
+            "time_basis=dit_forward_backward_only",
+            flush=True,
+        )
     model, optimizer, dataloader, scheduler = accelerator.prepare(
         model, optimizer, dataloader, scheduler
     )
     accelerator.unwrap_model(model).pipe.device = accelerator.device
 
-    loss_file = None
+    log_file = None
     if accelerator.is_main_process:
-        loss_path = os.path.join(args.output_path, "loss.csv")
-        loss_file = open(loss_path, "w", encoding="utf-8")
-        loss_file.write("optimization_step,loss,step_time_s\n")
-        loss_file.flush()
-        print(f"[LossLog] {loss_path}", flush=True)
+        log_path = os.path.join(args.output_path, "log.csv")
+        log_file = open(log_path, "a", encoding="utf-8")
+        log_file.write(
+            "optimization_step,loss,step_time_s,dit_fwd_bwd_time_s,"
+            "sequence_lengths,micro_steps,mfu_percent\n"
+        )
+        log_file.flush()
+        print(f"[TrainingLog] {log_path}", flush=True)
 
     global_step = 0
+    accumulated_sequence_lengths = []
     progress = tqdm(total=args.max_train_steps, desc="Optimization steps", disable=not accelerator.is_local_main_process)
-    for epoch_id in range(args.num_epochs):
-        for data in dataloader:
-            step_start = time.perf_counter()
-            with accelerator.accumulate(model):
-                loss = model({}, inputs=data) if dataset.load_from_cache else model(data)
-                accelerator.backward(loss)
-                optimizer.step()
-                scheduler.step()
-                optimizer.zero_grad()
-
-            if accelerator.sync_gradients:
-                gathered = accelerator.gather(loss.detach().float().reshape(1))
-                loss_value = gathered.mean().item()
-                global_step += 1
-                step_time = time.perf_counter() - step_start
-                if accelerator.is_main_process:
-                    print(
-                        f"[OptimizationStep] step={global_step} loss={loss_value:.8f} "
-                        f"step_time_s={step_time:.3f}",
-                        flush=True,
+    optimization_step_start = time.perf_counter()
+    with maybe_enable_profiling(args, global_step) as profiler:
+        for epoch_id in range(args.num_epochs):
+            for data in dataloader:
+                with accelerator.accumulate(model):
+                    loss = model({}, inputs=data) if dataset.load_from_cache else model(data)
+                    unwrapped_model = accelerator.unwrap_model(model)
+                    dit_fwd_time = getattr(unwrapped_model, "_dit_fwd_time", None)
+                    sequence_length = int(
+                        getattr(unwrapped_model, "_mfu_sequence_length", 0)
                     )
-                    loss_file.write(f"{global_step},{loss_value:.8f},{step_time:.3f}\n")
-                    loss_file.flush()
-                progress.update(1)
-                if global_step >= args.max_train_steps:
-                    break
-        if global_step >= args.max_train_steps:
-            break
+                    if dit_fwd_time is None or sequence_length <= 0:
+                        raise RuntimeError(
+                            "H3 MFU metadata is missing after the DiT forward pass."
+                        )
+                    diffsynth_musa_patches.synchronize_if_needed()
+                    dit_bwd_start = time.perf_counter()
+                    accelerator.backward(loss)
+                    diffsynth_musa_patches.synchronize_if_needed()
+                    dit_bwd_time = time.perf_counter() - dit_bwd_start
+                    mfu_accumulator.add(
+                        minimax_h3_dit_flops(
+                            sequence_length,
+                            hidden_size,
+                            ffn_hidden_size,
+                            num_layers,
+                        ),
+                        dit_fwd_time + dit_bwd_time,
+                    )
+                    accumulated_sequence_lengths.append(sequence_length)
+
+                    optimizer.step()
+                    scheduler.step()
+                    optimizer.zero_grad()
+
+                if profiler is not None:
+                    profiler.step()
+
+                if accelerator.sync_gradients:
+                    gathered = accelerator.gather(loss.detach().float().reshape(1))
+                    loss_value = gathered.mean().item()
+                    global_step += 1
+                    step_time = time.perf_counter() - optimization_step_start
+                    optimization_step_start = time.perf_counter()
+                    mfu_metrics = mfu_accumulator.snapshot()
+                    mfu = mfu_metrics.mfu
+                    sequence_lengths = "|".join(
+                        str(length) for length in accumulated_sequence_lengths
+                    )
+                    if accelerator.is_main_process:
+                        print(
+                            f"[OptimizationStep] step={global_step} loss={loss_value:.8f} "
+                            f"step_time_s={step_time:.3f} "
+                            f"dit_fwd_bwd_time_s={mfu_metrics.dit_fwd_bwd_time_s:.3f} "
+                            f"sequence_lengths={sequence_lengths} "
+                            f"mfu={mfu * 100:.4f}%",
+                            flush=True,
+                        )
+                        log_file.write(
+                            f"{global_step},{loss_value:.8f},{step_time:.3f},"
+                            f"{mfu_metrics.dit_fwd_bwd_time_s:.3f},{sequence_lengths},"
+                            f"{mfu_metrics.micro_steps},{mfu_metrics.mfu_percent:.4f}\n"
+                        )
+                        log_file.flush()
+                    mfu_accumulator.reset()
+                    accumulated_sequence_lengths = []
+                    progress.update(1)
+                    if global_step >= args.max_train_steps:
+                        break
+            if global_step >= args.max_train_steps:
+                break
 
     progress.close()
-    if loss_file is not None:
-        loss_file.close()
+    if log_file is not None:
+        log_file.close()
     if global_step != args.max_train_steps:
         raise RuntimeError(
             f"Training ended after {global_step} optimization steps; expected {args.max_train_steps}."
@@ -403,7 +517,9 @@ def minimax_h3_parser():
     parser.add_argument("--processor_path", type=str, default=None)
     parser.add_argument("--initialize_model_on_cpu", action="store_true")
     parser.add_argument("--silent_on_missing_audio", action="store_true")
-    parser.add_argument("--max_train_steps", type=int, default=5)
+    parser.add_argument("--max_train_steps", type=int, default=10000)
+    parser.add_argument("--seed", type=int, default=42)
+    parser.add_argument("--enable_profiling", action="store_true")
     return parser
 
 
@@ -415,6 +531,11 @@ def main():
         )
     if args.max_train_steps < 1:
         raise ValueError("--max_train_steps must be positive.")
+
+    # Seed before Accelerator, model construction, and DataLoader creation so
+    # repeated launches consume the same model/data/noise/timestep RNG streams.
+    set_seed(args.seed)
+    print(f"[Seed] Setting random seed to {args.seed} for reproducibility", flush=True)
 
     accelerator = accelerate.Accelerator(
         gradient_accumulation_steps=args.gradient_accumulation_steps,

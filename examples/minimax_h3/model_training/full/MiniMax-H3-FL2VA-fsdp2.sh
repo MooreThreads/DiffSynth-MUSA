@@ -12,7 +12,8 @@ DATASET_ROOT="${DATASET_ROOT:-/path/to/datasets/diffsynth_example_dataset/minima
 CACHE_DIR="${CACHE_DIR:-${PROJECT_ROOT}/models/train/MiniMax-H3-FL2VA-full-split-cache}"
 OUTPUT_DIR="${OUTPUT_DIR:-${PROJECT_ROOT}/models/train/MiniMax-H3-FL2VA-full-fsdp2}"
 DATASET_REPEAT="${DATASET_REPEAT:-10000}"
-MAX_TRAIN_STEPS="${MAX_TRAIN_STEPS:-5}"
+MAX_TRAIN_STEPS="${MAX_TRAIN_STEPS:-10000}"
+SEED="${SEED:-42}"
 # The requested FSDP2 validation consumes the existing preprocessing cache.
 STAGE="${STAGE:-train}"
 
@@ -50,7 +51,7 @@ require_glob_count "${MODEL_ROOT}/transformer/model-*-of-*.safetensors" 13
 echo "[MiniMax-H3] mode=fsdp2 stage=${STAGE} backend=${ACCELERATOR_BACKEND} gpus=${NUM_GPUS_PER_NODE}"
 echo "[MiniMax-H3] model=${MODEL_ROOT}"
 echo "[MiniMax-H3] data=${DATASET_ROOT} repeat=${DATASET_REPEAT}"
-echo "[MiniMax-H3] cache=${CACHE_DIR} output=${OUTPUT_DIR} max_steps=${MAX_TRAIN_STEPS}"
+echo "[MiniMax-H3] cache=${CACHE_DIR} output=${OUTPUT_DIR} max_steps=${MAX_TRAIN_STEPS} seed=${SEED}"
 echo "[MiniMax-H3] accelerate_config=${ACCELERATE_CONFIG_PATH}"
 
 if [ "${STAGE}" = all ] || [ "${STAGE}" = data ]; then
@@ -68,6 +69,7 @@ if [ "${STAGE}" = all ] || [ "${STAGE}" = data ]; then
         --num_frames 124 \
         --dataset_repeat 1 \
         --dataset_num_workers 0 \
+        --seed "${SEED}" \
         --model_id_with_origin_paths "${MODEL_ROOT}:text_encoder/model*.safetensors,${MODEL_ROOT}:video_vae/source/model.safetensors,${MODEL_ROOT}:audio_vae/model.safetensors" \
         --processor_path "${MODEL_ROOT}/processor" \
         --learning_rate 1e-5 \
@@ -116,6 +118,7 @@ if [ "${STAGE}" = all ] || [ "${STAGE}" = train ]; then
         --find_unused_parameters \
         --initialize_model_on_cpu \
         --max_train_steps "${MAX_TRAIN_STEPS}" \
+        --seed "${SEED}" \
         --task "sft:train" \
         "$@"
 fi

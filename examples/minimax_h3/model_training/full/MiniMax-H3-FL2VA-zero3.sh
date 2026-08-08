@@ -12,8 +12,10 @@ DATASET_ROOT="${DATASET_ROOT:-/path/to/datasets/diffsynth_example_dataset/minima
 CACHE_DIR="${CACHE_DIR:-${PROJECT_ROOT}/models/train/MiniMax-H3-FL2VA-full-split-cache}"
 OUTPUT_DIR="${OUTPUT_DIR:-${PROJECT_ROOT}/models/train/MiniMax-H3-FL2VA-full-zero3}"
 DATASET_REPEAT="${DATASET_REPEAT:-10000}"
-MAX_TRAIN_STEPS="${MAX_TRAIN_STEPS:-5}"
-STAGE="${STAGE:-all}"
+MAX_TRAIN_STEPS="${MAX_TRAIN_STEPS:-10000}"
+SEED="${SEED:-42}"
+STAGE="${STAGE:-train}"
+FORCE_DATA_PROCESS="${FORCE_DATA_PROCESS:-0}"
 
 source "${PROJECT_ROOT}/examples/minimax_h3/model_training/setup_env.sh" "${NUM_GPUS_PER_NODE}"
 source "${PROJECT_ROOT}/.venv/bin/activate"
@@ -49,9 +51,21 @@ require_glob_count "${MODEL_ROOT}/transformer/model-*-of-*.safetensors" 13
 echo "[MiniMax-H3] stage=${STAGE} backend=${ACCELERATOR_BACKEND} gpus=${NUM_GPUS_PER_NODE}"
 echo "[MiniMax-H3] model=${MODEL_ROOT}"
 echo "[MiniMax-H3] data=${DATASET_ROOT} repeat=${DATASET_REPEAT}"
-echo "[MiniMax-H3] cache=${CACHE_DIR} output=${OUTPUT_DIR} max_steps=${MAX_TRAIN_STEPS}"
+echo "[MiniMax-H3] cache=${CACHE_DIR} output=${OUTPUT_DIR} max_steps=${MAX_TRAIN_STEPS} seed=${SEED}"
+echo "[MiniMax-H3] force_data_process=${FORCE_DATA_PROCESS}"
 
-if [ "${STAGE}" = all ] || [ "${STAGE}" = data ]; then
+RUN_DATA_PROCESS=0
+if [ "${STAGE}" = data ]; then
+    RUN_DATA_PROCESS=1
+elif [ "${STAGE}" = all ]; then
+    if [ "${FORCE_DATA_PROCESS}" = 1 ] || ! find "${CACHE_DIR}" -type f -name '*.pth' -print -quit | grep -q .; then
+        RUN_DATA_PROCESS=1
+    else
+        echo "[MiniMax-H3] preprocessing cache found; skip data process and run DiT SFT."
+    fi
+fi
+
+if [ "${RUN_DATA_PROCESS}" = 1 ]; then
     mkdir -p "${CACHE_DIR}"
     python -m torch.distributed.run \
         --nproc_per_node "${NUM_GPUS_PER_NODE}" \
@@ -66,6 +80,7 @@ if [ "${STAGE}" = all ] || [ "${STAGE}" = data ]; then
         --num_frames 124 \
         --dataset_repeat 1 \
         --dataset_num_workers 0 \
+        --seed "${SEED}" \
         --model_id_with_origin_paths "${MODEL_ROOT}:text_encoder/model*.safetensors,${MODEL_ROOT}:video_vae/source/model.safetensors,${MODEL_ROOT}:audio_vae/model.safetensors" \
         --processor_path "${MODEL_ROOT}/processor" \
         --learning_rate 1e-5 \
@@ -101,6 +116,7 @@ if [ "${STAGE}" = all ] || [ "${STAGE}" = train ]; then
         --num_frames 124 \
         --dataset_repeat "${DATASET_REPEAT}" \
         --dataset_num_workers 0 \
+        --seed "${SEED}" \
         --model_id_with_origin_paths "${MODEL_ROOT}:transformer/model*.safetensors" \
         --processor_path "${MODEL_ROOT}/processor" \
         --learning_rate 1e-5 \

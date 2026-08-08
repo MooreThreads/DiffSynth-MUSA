@@ -8,6 +8,8 @@ from dataclasses import dataclass
 from datetime import timedelta
 from typing import Generator, Iterable, List, Optional, Set, Union
 
+from .model_flops import wan_dit_flops as _wan_dit_flops
+
 logger = logging.getLogger(__name__)
 
 # hardcoded BF16 type peak flops for Moore Threads S4000, and S5000 GPU
@@ -71,8 +73,17 @@ class NoColor:
     reset = ""
 
 def wan_dit_flops(B, L, S=512, h=5120, ffn_dim=13824, num_layers=40, factor=3):
-    flops_per_layer = 12 * B * L * h * h + 4 * B * S * h * h + 4 * B * L * L * h + 4 * B * L * S * h + 4 * B * L * ffn_dim * h
-    return factor * num_layers * flops_per_layer
+    """Compatibility wrapper for the legacy short-argument API."""
+
+    return _wan_dit_flops(
+        B,
+        L,
+        S,
+        hidden_size=h,
+        ffn_dim=ffn_dim,
+        num_layers=num_layers,
+        factor=factor,
+    )
 
 
 # ---------------------------------------------------------------------------
