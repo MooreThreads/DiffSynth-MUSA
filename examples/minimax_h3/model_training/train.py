@@ -27,6 +27,7 @@ from diffsynth_musa_patches.fsdp.shard_minimax_h3_text_encoder_fsdp2 import (
 )
 from diffsynth_musa_patches.models.minimax_h3_dit import (
     apply_minimax_h3_varlen_attention,
+    apply_minimax_h3_fused_swiglu,
 )
 from diffsynth_musa_patches.diffusion.runner import (
     BF16_PEAK_TFLOPS_PER_DEVICE,
@@ -51,6 +52,8 @@ _attention = importlib.import_module("diffsynth.core.attention.attention")
 
 
 apply_minimax_h3_varlen_attention()
+if os.environ.get("MINIMAX_H3_FUSED_SWIGLU", "1").lower() not in {"0", "false", "off"}:
+    apply_minimax_h3_fused_swiglu()
 
 
 os.environ["TOKENIZERS_PARALLELISM"] = "false"

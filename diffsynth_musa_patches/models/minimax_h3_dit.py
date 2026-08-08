@@ -5,6 +5,7 @@ from __future__ import annotations
 import torch
 from flash_attn import flash_attn_varlen_func
 from diffsynth.models import minimax_h3_dit as _h3_dit
+from diffsynth_musa_patches.ops.fused_h3_swiglu import fused_swiglu
 
 
 _H3_HEAD_DIM = 128
@@ -158,3 +159,12 @@ def _minimax_h3_attention_forward(
 def apply_minimax_h3_varlen_attention():
     """Replace H3's per-segment Python loop with FlashAttention 2 varlen."""
     _h3_dit.MiniMaxH3Attention.forward = _minimax_h3_attention_forward
+
+
+def _minimax_h3_mlp_forward(self, x):
+    return self.fc2(fused_swiglu(self.fc1(x)))
+
+
+def apply_minimax_h3_fused_swiglu():
+    """Use fused SwiGLU in H3 main and token-refiner MLPs."""
+    _h3_dit.MiniMaxH3MLP.forward = _minimax_h3_mlp_forward
