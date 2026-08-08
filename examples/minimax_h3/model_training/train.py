@@ -25,6 +25,9 @@ from diffsynth_musa_patches.core.data.minimax_h3 import LoadMiniMaxH3Audio
 from diffsynth_musa_patches.fsdp.shard_minimax_h3_text_encoder_fsdp2 import (
     shard_minimax_h3_text_encoder_fsdp2,
 )
+from diffsynth_musa_patches.models.minimax_h3_dit import (
+    apply_minimax_h3_varlen_attention,
+)
 from diffsynth_musa_patches.diffusion.runner import (
     BF16_PEAK_TFLOPS_PER_DEVICE,
     MFUAccumulator,
@@ -45,6 +48,9 @@ from diffsynth.diffusion import (
 from diffsynth.pipelines.minimax_h3_audio_video import MiniMaxH3Pipeline
 import diffsynth.pipelines.minimax_h3_audio_video as _h3_audio_video
 _attention = importlib.import_module("diffsynth.core.attention.attention")
+
+
+apply_minimax_h3_varlen_attention()
 
 
 os.environ["TOKENIZERS_PARALLELISM"] = "false"
