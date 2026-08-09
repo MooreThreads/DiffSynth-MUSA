@@ -28,6 +28,11 @@ from diffsynth_musa_patches.fsdp.shard_minimax_h3_text_encoder_fsdp2 import (
 from diffsynth_musa_patches.models.minimax_h3_dit import (
     apply_minimax_h3_varlen_attention,
     apply_minimax_h3_fused_swiglu,
+    apply_minimax_h3_local_compile,
+    apply_minimax_h3_modulation_compile,
+    apply_minimax_h3_adaln_proj_compile,
+    apply_minimax_h3_norm_modulation_compile,
+    apply_minimax_h3_final_layer_compile,
 )
 from diffsynth_musa_patches.diffusion.runner import (
     BF16_PEAK_TFLOPS_PER_DEVICE,
@@ -54,6 +59,25 @@ _attention = importlib.import_module("diffsynth.core.attention.attention")
 apply_minimax_h3_varlen_attention()
 if os.environ.get("MINIMAX_H3_FUSED_SWIGLU", "1").lower() not in {"0", "false", "off"}:
     apply_minimax_h3_fused_swiglu()
+if os.environ.get("MINIMAX_H3_COMPILE_MLP", "0").lower() not in {"0", "false", "off"}:
+    # Narrow opt-in experiment: compile only the pure tensor MLP subgraph.
+    # FSDP2 remains mandatory and attention/packed-sequence boundaries stay
+    # outside the compiled region.
+    apply_minimax_h3_local_compile()
+if os.environ.get("MINIMAX_H3_COMPILE_MODULATION", "1").lower() not in {"0", "false", "off"}:
+    # Default narrow compile: only index_select/elementwise modulation helpers
+    # are compiled; attention and checkpoint boundaries are unchanged.
+    apply_minimax_h3_modulation_compile()
+if os.environ.get("MINIMAX_H3_COMPILE_ADALN_PROJ", "1").lower() not in {"0", "false", "off"}:
+    # Default compile for the SiLU/Linear/view/chunk AdaLN projection.
+    apply_minimax_h3_adaln_proj_compile()
+if os.environ.get("MINIMAX_H3_COMPILE_NORM_MODULATION", "1").lower() not in {"0", "false", "off"}:
+    # Compile only RMSNorm plus indexed scale/shift; the surrounding block and
+    # its attention/checkpoint boundaries remain eager.
+    apply_minimax_h3_norm_modulation_compile()
+if os.environ.get("MINIMAX_H3_COMPILE_FINAL_LAYER", "1").lower() not in {"0", "false", "off"}:
+    # The complete final layer is tensor-only and outside checkpointed blocks.
+    apply_minimax_h3_final_layer_compile()
 
 
 os.environ["TOKENIZERS_PARALLELISM"] = "false"

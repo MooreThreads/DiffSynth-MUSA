@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import torch
 from flash_attn import flash_attn_varlen_func
 from diffsynth.models import minimax_h3_dit as _h3_dit
@@ -165,6 +166,219 @@ def _minimax_h3_mlp_forward(self, x):
     return self.fc2(fused_swiglu(self.fc1(x)))
 
 
+def _minimax_h3_mlp_forward_compile_candidate(self, x):
+    """Tensor-only MLP candidate for a narrowly scoped compile A/B.
+
+    This intentionally excludes attention, packed-sequence metadata and the
+    FSDP2/checkpoint boundary.  It deliberately uses the reference tensor
+    expression instead of the custom fused SwiGLU op so Inductor can own the
+    pointwise fusion when the caller explicitly opts in.
+    """
+    hidden = self.fc1(x)
+    gate, up = hidden.chunk(2, dim=-1)
+    return self.fc2(torch.nn.functional.silu(gate) * up)
+
+
+def _compile_h3_mlp_forward_if_requested():
+    enabled = os.environ.get("MINIMAX_H3_COMPILE_MLP", "0").lower() not in {
+        "0", "false", "off", "no"
+    }
+    if not enabled:
+        return
+    backend = os.environ.get("MINIMAX_H3_COMPILE_BACKEND", "inductor")
+    mode = os.environ.get("MINIMAX_H3_COMPILE_MODE", "default")
+    fullgraph = os.environ.get("MINIMAX_H3_COMPILE_FULLGRAPH", "0").lower() in {
+        "1", "true", "on", "yes"
+    }
+    compiled = torch.compile(
+        _minimax_h3_mlp_forward_compile_candidate,
+        backend=backend,
+        mode=mode,
+        fullgraph=fullgraph,
+        dynamic=False,
+    )
+
+    def _compiled_mlp_forward(self, x):
+        return compiled(self, x)
+
+    _h3_dit.MiniMaxH3MLP.forward = _compiled_mlp_forward
+    print(
+        "[MiniMax-H3][compile] enabled scope=mlp backend="
+        f"{backend} mode={mode} fullgraph={fullgraph} dynamic=False",
+        flush=True,
+    )
+
+
 def apply_minimax_h3_fused_swiglu():
     """Use fused SwiGLU in H3 main and token-refiner MLPs."""
     _h3_dit.MiniMaxH3MLP.forward = _minimax_h3_mlp_forward
+
+
+def apply_minimax_h3_local_compile():
+    """Opt-in compile of only the pure-tensor H3 MLP subgraph."""
+    _compile_h3_mlp_forward_if_requested()
+
+
+def _compile_h3_modulation_if_requested():
+    enabled = os.environ.get("MINIMAX_H3_COMPILE_MODULATION", "1").lower() not in {
+        "0", "false", "off", "no"
+    }
+    if not enabled:
+        return
+    backend = os.environ.get("MINIMAX_H3_COMPILE_BACKEND", "inductor")
+    mode = os.environ.get("MINIMAX_H3_COMPILE_MODE", "default")
+    fullgraph = os.environ.get("MINIMAX_H3_COMPILE_FULLGRAPH", "0").lower() in {
+        "1", "true", "on", "yes"
+    }
+    scale_shift = torch.compile(
+        _h3_dit._modulate_scale_shift,
+        backend=backend, mode=mode, fullgraph=fullgraph, dynamic=False,
+    )
+    gate = torch.compile(
+        _h3_dit._modulate_gate,
+        backend=backend, mode=mode, fullgraph=fullgraph, dynamic=False,
+    )
+    _h3_dit._modulate_scale_shift = scale_shift
+    _h3_dit._modulate_gate = gate
+    print(
+        "[MiniMax-H3][compile] enabled scope=modulation "
+        f"backend={backend} mode={mode} fullgraph={fullgraph} dynamic=False",
+        flush=True,
+    )
+
+
+def apply_minimax_h3_modulation_compile():
+    """Default-enabled compile of H3's tensor-only modulation helpers."""
+    _compile_h3_modulation_if_requested()
+
+
+def _compile_h3_adaln_proj_if_requested():
+    enabled = os.environ.get("MINIMAX_H3_COMPILE_ADALN_PROJ", "1").lower() not in {
+        "0", "false", "off", "no"
+    }
+    if not enabled:
+        return
+    backend = os.environ.get("MINIMAX_H3_COMPILE_BACKEND", "inductor")
+    mode = os.environ.get("MINIMAX_H3_COMPILE_MODE", "default")
+    fullgraph = os.environ.get("MINIMAX_H3_COMPILE_FULLGRAPH", "0").lower() in {
+        "1", "true", "on", "yes"
+    }
+    compiled = torch.compile(
+        _h3_dit.MiniMaxH3AdalnProj.forward,
+        backend=backend, mode=mode, fullgraph=fullgraph, dynamic=False,
+    )
+    _h3_dit.MiniMaxH3AdalnProj.forward = compiled
+    print(
+        "[MiniMax-H3][compile] enabled scope=adaln_proj "
+        f"backend={backend} mode={mode} fullgraph={fullgraph} dynamic=False",
+        flush=True,
+    )
+
+
+def apply_minimax_h3_adaln_proj_compile():
+    """Default-enabled compile of the SiLU/Linear AdaLN projection."""
+    _compile_h3_adaln_proj_if_requested()
+
+
+def _h3_norm_modulation_candidate(norm, x, shift, scale, indices):
+    h = norm(x)
+    return (
+        h * (1.0 + scale.index_select(0, indices))
+        + shift.index_select(0, indices)
+    ).to(h.dtype)
+
+
+def _compile_h3_norm_modulation_if_requested():
+    enabled = os.environ.get("MINIMAX_H3_COMPILE_NORM_MODULATION", "1").lower() not in {
+        "0", "false", "off", "no"
+    }
+    if not enabled:
+        return
+    backend = os.environ.get("MINIMAX_H3_COMPILE_BACKEND", "inductor")
+    mode = os.environ.get("MINIMAX_H3_COMPILE_MODE", "default")
+    fullgraph = os.environ.get("MINIMAX_H3_COMPILE_FULLGRAPH", "0").lower() in {
+        "1", "true", "on", "yes"
+    }
+    norm_modulation = torch.compile(
+        _h3_norm_modulation_candidate,
+        backend=backend, mode=mode, fullgraph=fullgraph, dynamic=False,
+    )
+
+    def _dit_block_forward(
+        self, x, *, t_emb, combined_indices, rope_freqs, cu_seqlens, max_seqlen
+    ):
+        shift_msa, scale_msa, gate_msa, shift_mlp, scale_mlp, gate_mlp = (
+            self.adaln_proj(t_emb)
+        )
+        residual = x
+        h = norm_modulation(self.norm1, x, shift_msa, scale_msa, combined_indices)
+        h = self.attn(
+            h,
+            rope_freqs=rope_freqs,
+            cu_seqlens=cu_seqlens,
+            max_seqlen=max_seqlen,
+        )
+        x = _h3_dit._modulate_gate(residual, gate_msa, h, combined_indices)
+        residual = x
+        h = norm_modulation(self.norm2, x, shift_mlp, scale_mlp, combined_indices)
+        h = self.mlp(h)
+        return _h3_dit._modulate_gate(residual, gate_mlp, h, combined_indices)
+
+    _h3_dit.MiniMaxH3DiTBlock.forward = _dit_block_forward
+    print(
+        "[MiniMax-H3][compile] enabled scope=norm_modulation "
+        f"backend={backend} mode={mode} fullgraph={fullgraph} dynamic=False",
+        flush=True,
+    )
+
+
+def apply_minimax_h3_norm_modulation_compile():
+    """Default-enabled compile of RMSNorm plus indexed modulation."""
+    _compile_h3_norm_modulation_if_requested()
+
+
+def _h3_final_layer_candidate(self, x, *, t_emb, inverse_indices):
+    # Inline the tiny projection expression so this compiled final-layer graph
+    # does not call the separately compiled MiniMaxH3AdalnProj.forward.
+    proj = self.adaln_proj
+    modulation = torch.nn.functional.silu(t_emb)
+    modulation = proj.linear(modulation)
+    modulation = modulation.view(
+        modulation.shape[0] * proj.modality_num,
+        proj.expand_ratio * proj.hidden_size,
+    )
+    shift, scale = modulation.chunk(proj.expand_ratio, dim=-1)
+    h = self.norm(x)
+    h = (
+        h * (1.0 + scale.index_select(0, inverse_indices))
+        + shift.index_select(0, inverse_indices)
+    ).to(h.dtype)
+    return self.video_out(h), self.audio_out(h)
+
+
+def _compile_h3_final_layer_if_requested():
+    enabled = os.environ.get("MINIMAX_H3_COMPILE_FINAL_LAYER", "1").lower() not in {
+        "0", "false", "off", "no"
+    }
+    if not enabled:
+        return
+    backend = os.environ.get("MINIMAX_H3_COMPILE_BACKEND", "inductor")
+    mode = os.environ.get("MINIMAX_H3_COMPILE_MODE", "default")
+    fullgraph = os.environ.get("MINIMAX_H3_COMPILE_FULLGRAPH", "0").lower() in {
+        "1", "true", "on", "yes"
+    }
+    compiled = torch.compile(
+        _h3_final_layer_candidate,
+        backend=backend, mode=mode, fullgraph=fullgraph, dynamic=False,
+    )
+    _h3_dit.MiniMaxH3FinalLayer.forward = compiled
+    print(
+        "[MiniMax-H3][compile] enabled scope=final_layer "
+        f"backend={backend} mode={mode} fullgraph={fullgraph} dynamic=False",
+        flush=True,
+    )
+
+
+def apply_minimax_h3_final_layer_compile():
+    """Default-enabled compile of the complete tensor-only H3 final layer."""
+    _compile_h3_final_layer_if_requested()
