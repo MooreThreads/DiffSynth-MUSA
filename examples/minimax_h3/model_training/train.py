@@ -34,6 +34,9 @@ from diffsynth_musa_patches.models.minimax_h3_dit import (
     apply_minimax_h3_norm_modulation_compile,
     apply_minimax_h3_final_layer_compile,
 )
+from diffsynth_musa_patches.checkpoint.h3_flash_hybrid import (
+    apply_h3_flash_hybrid_checkpoint,
+)
 from diffsynth_musa_patches.diffusion.runner import (
     BF16_PEAK_TFLOPS_PER_DEVICE,
     MFUAccumulator,
@@ -219,6 +222,9 @@ class MiniMaxH3TrainingModule(DiffusionTrainingModule):
             force_remove_params_shared=("video_latents", "audio_latents"),
             force_remove_params_nega=("prompt_embeds", "text_token_tags", "packed"),
         )
+        # Explicit opt-in experiment. Keep the default H3 checkpoint path
+        # unchanged and wrap blocks before Accelerate/FSDP preparation.
+        apply_h3_flash_hybrid_checkpoint(self.pipe.dit)
         self.resume_from_checkpoint(resume_from_checkpoint, remove_prefix_in_ckpt)
         self.switch_pipe_to_training_mode(
             self.pipe,
