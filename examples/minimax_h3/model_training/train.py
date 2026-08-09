@@ -19,6 +19,7 @@ import diffsynth_musa_patches
 from diffsynth_musa_patches.core.data.minimax_h3 import LoadMiniMaxH3Audio
 from diffsynth_musa_patches.models.minimax_h3_dit import (
     apply_minimax_h3_varlen_attention,
+    apply_minimax_h3_deterministic_adaln,
     apply_minimax_h3_fused_swiglu,
     apply_minimax_h3_local_compile,
     apply_minimax_h3_modulation_compile,
@@ -39,7 +40,6 @@ from diffsynth.core import ModelConfig, UnifiedDataset
 from diffsynth.core.data.operators import ToAbsolutePath
 from diffsynth.diffusion import (
     DiffusionTrainingModule,
-    FlowMatchSFTMiniMaxH3AudioVideoLoss,
     ModelLogger,
     add_general_config,
     add_video_size_config,
@@ -50,6 +50,13 @@ _attention = importlib.import_module("diffsynth.core.attention.attention")
 
 
 apply_minimax_h3_varlen_attention()
+_H3_DETERMINISTIC_ADALN = os.environ.get(
+    "MINIMAX_H3_DETERMINISTIC_ADALN", "0"
+).lower() not in {
+    "0", "false", "off", "no"
+}
+if _H3_DETERMINISTIC_ADALN:
+    apply_minimax_h3_deterministic_adaln()
 if os.environ.get("MINIMAX_H3_FUSED_SWIGLU", "1").lower() not in {"0", "false", "off"}:
     apply_minimax_h3_fused_swiglu()
 if os.environ.get("MINIMAX_H3_COMPILE_MLP", "0").lower() not in {"0", "false", "off"}:
@@ -57,18 +64,24 @@ if os.environ.get("MINIMAX_H3_COMPILE_MLP", "0").lower() not in {"0", "false", "
     # FSDP2 remains mandatory and attention/packed-sequence boundaries stay
     # outside the compiled region.
     apply_minimax_h3_local_compile()
-if os.environ.get("MINIMAX_H3_COMPILE_MODULATION", "1").lower() not in {"0", "false", "off"}:
+if os.environ.get("MINIMAX_H3_COMPILE_MODULATION", "1").lower() not in {
+    "0", "false", "off"
+}:
     # Default narrow compile: only index_select/elementwise modulation helpers
     # are compiled; attention and checkpoint boundaries are unchanged.
     apply_minimax_h3_modulation_compile()
 if os.environ.get("MINIMAX_H3_COMPILE_ADALN_PROJ", "1").lower() not in {"0", "false", "off"}:
     # Default compile for the SiLU/Linear/view/chunk AdaLN projection.
     apply_minimax_h3_adaln_proj_compile()
-if os.environ.get("MINIMAX_H3_COMPILE_NORM_MODULATION", "1").lower() not in {"0", "false", "off"}:
+if os.environ.get("MINIMAX_H3_COMPILE_NORM_MODULATION", "1").lower() not in {
+    "0", "false", "off"
+}:
     # Compile only RMSNorm plus indexed scale/shift; the surrounding block and
     # its attention/checkpoint boundaries remain eager.
     apply_minimax_h3_norm_modulation_compile()
-if os.environ.get("MINIMAX_H3_COMPILE_FINAL_LAYER", "1").lower() not in {"0", "false", "off"}:
+if os.environ.get("MINIMAX_H3_COMPILE_FINAL_LAYER", "1").lower() not in {
+    "0", "false", "off"
+}:
     # The complete final layer is tensor-only and outside checkpointed blocks.
     apply_minimax_h3_final_layer_compile()
 
@@ -80,6 +93,99 @@ MINIMAX_H3_TIME_DIVISION_FACTOR = 17
 MINIMAX_H3_TIME_DIVISION_REMAINDER = 5
 # Compatibility alias for callers that imported the previous runner constant.
 MINIMAX_H3_BF16_PEAK_TFLOPS_PER_DEVICE = BF16_PEAK_TFLOPS_PER_DEVICE
+
+
+def _h3_sft_generator(pipe, device):
+    """Return the rank-local RNG stream owned by this H3 pipeline."""
+    seed = int(getattr(pipe, "_h3_seed", 42))
+    rank = torch.distributed.get_rank() if torch.distributed.is_initialized() else 0
+    generators = getattr(pipe, "_h3_sft_generators", None)
+    if generators is None:
+        generators = {}
+        pipe._h3_sft_generators = generators
+    key = str(torch.device(device))
+    if key not in generators:
+        generator = torch.Generator(device=device)
+        generator.manual_seed(seed + rank)
+        generators[key] = generator
+    return generators[key]
+
+
+def _deterministic_h3_sft_loss(pipe, **inputs):
+    """H3 loss whose timestep/video/audio RNG is isolated from global RNG."""
+    max_boundary = int(
+        inputs.get("max_timestep_boundary", 1) * len(pipe.scheduler.timesteps)
+    )
+    min_boundary = int(
+        inputs.get("min_timestep_boundary", 0) * len(pipe.scheduler.timesteps)
+    )
+    if min_boundary >= max_boundary:
+        raise ValueError(
+            f"invalid H3 timestep range [{min_boundary}, {max_boundary})"
+        )
+
+    cpu_generator = _h3_sft_generator(pipe, "cpu")
+    timestep_id = torch.randint(
+        min_boundary,
+        max_boundary,
+        (1,),
+        device="cpu",
+        generator=cpu_generator,
+    )
+    timestep_video = pipe.scheduler.timesteps[timestep_id].to(
+        dtype=pipe.torch_dtype, device=pipe.device
+    )
+    timestep_audio = pipe.scheduler_audio.timesteps[timestep_id].to(
+        dtype=pipe.torch_dtype, device=pipe.device
+    )
+
+    video_input = inputs["input_latents"]
+    video_generator = _h3_sft_generator(pipe, video_input.device)
+    noise = torch.randn(
+        video_input.shape,
+        dtype=video_input.dtype,
+        device=video_input.device,
+        generator=video_generator,
+    )
+    inputs["video_latents"] = pipe.scheduler.add_noise(
+        video_input, noise, timestep_video
+    )
+    training_target = pipe.scheduler.training_target(
+        video_input, noise, timestep_video
+    )
+
+    audio_input = inputs["audio_input_latents"]
+    audio_generator = _h3_sft_generator(pipe, audio_input.device)
+    audio_noise = torch.randn(
+        audio_input.shape,
+        dtype=audio_input.dtype,
+        device=audio_input.device,
+        generator=audio_generator,
+    )
+    inputs["audio_latents"] = pipe.scheduler_audio.add_noise(
+        audio_input, audio_noise, timestep_audio
+    )
+    training_target_audio = pipe.scheduler_audio.training_target(
+        audio_input, audio_noise, timestep_audio
+    )
+
+    models = {name: getattr(pipe, name) for name in pipe.in_iteration_models}
+    noise_pred, noise_pred_audio = pipe.model_fn(
+        **models,
+        **inputs,
+        t_video=1.0
+        - float(timestep_video) / pipe.scheduler.num_train_timesteps,
+        t_audio=1.0
+        - float(timestep_audio) / pipe.scheduler_audio.num_train_timesteps,
+        device=pipe.device,
+    )
+    loss = F.mse_loss(noise_pred.float(), training_target.float())
+    loss = loss * pipe.scheduler.training_weight(timestep_video)
+    loss_audio = F.mse_loss(
+        noise_pred_audio.float(), training_target_audio.float()
+    )
+    loss_audio = loss_audio * pipe.scheduler_audio.training_weight(timestep_audio)
+    return loss + loss_audio
 
 
 def _encode_audio_waveform_without_torchaudio(pipe, waveform, sample_rate):
@@ -229,10 +335,10 @@ class MiniMaxH3TrainingModule(DiffusionTrainingModule):
         self.task = task
         self.task_to_loss = {
             "sft:data_process": lambda pipe, *inputs: inputs,
-            "sft": lambda pipe, shared, positive, negative: FlowMatchSFTMiniMaxH3AudioVideoLoss(
+            "sft": lambda pipe, shared, positive, negative: _deterministic_h3_sft_loss(
                 pipe, **shared, **positive
             ),
-            "sft:train": lambda pipe, shared, positive, negative: FlowMatchSFTMiniMaxH3AudioVideoLoss(
+            "sft:train": lambda pipe, shared, positive, negative: _deterministic_h3_sft_loss(
                 pipe, **shared, **positive
             ),
         }
@@ -411,6 +517,8 @@ def main():
         task=args.task,
         device="cpu" if args.initialize_model_on_cpu else accelerator.device,
     )
+    # Loss generators are created lazily on the actual latent devices.
+    model.pipe._h3_seed = int(args.seed)
     model_logger = ModelLogger(
         args.output_path,
         remove_prefix_in_ckpt=args.remove_prefix_in_ckpt,

@@ -14,6 +14,8 @@ OUTPUT_DIR="${OUTPUT_DIR:-${PROJECT_ROOT}/models/train/MiniMax-H3-FL2VA-full-fsd
 DATASET_REPEAT="${DATASET_REPEAT:-10000}"
 MAX_TRAIN_STEPS="${MAX_TRAIN_STEPS:-10000}"
 SEED="${SEED:-42}"
+MINIMAX_H3_DETERMINISTIC_ADALN="${MINIMAX_H3_DETERMINISTIC_ADALN:-1}"
+export MINIMAX_H3_DETERMINISTIC_ADALN
 # Hybrid FlashAttention checkpoint is enabled by default for the validated
 # 20-layer configuration. Override with MINIMAX_H3_HYBRID_FLASH=0 or choose a
 # different layer count with MINIMAX_H3_HYBRID_FLASH_LAYERS=N.
@@ -58,6 +60,7 @@ echo "[MiniMax-H3] mode=fsdp2 stage=${STAGE} backend=${ACCELERATOR_BACKEND} gpus
 echo "[MiniMax-H3] model=${MODEL_ROOT}"
 echo "[MiniMax-H3] data=${DATASET_ROOT} repeat=${DATASET_REPEAT}"
 echo "[MiniMax-H3] cache=${CACHE_DIR} output=${OUTPUT_DIR} max_steps=${MAX_TRAIN_STEPS} seed=${SEED}"
+echo "[MiniMax-H3] deterministic_adaln=${MINIMAX_H3_DETERMINISTIC_ADALN}"
 echo "[MiniMax-H3] hybrid_flash=${MINIMAX_H3_HYBRID_FLASH} hybrid_flash_layers=${MINIMAX_H3_HYBRID_FLASH_LAYERS}"
 echo "[MiniMax-H3] accelerate_config=${ACCELERATE_CONFIG_PATH}"
 

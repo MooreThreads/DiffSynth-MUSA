@@ -6,11 +6,44 @@ import os
 import torch
 from flash_attn import flash_attn_varlen_func
 from diffsynth.models import minimax_h3_dit as _h3_dit
+from diffsynth_musa_patches.ops.deterministic_index_select import (
+    deterministic_index_select,
+)
 from diffsynth_musa_patches.ops.fused_h3_swiglu import fused_swiglu
 
 
 _H3_HEAD_DIM = 128
 _H3_ROTARY_DIM = 96
+_H3_DETERMINISTIC_ADALN_ENABLED = False
+
+
+def _h3_index_select(source, indices):
+    if _H3_DETERMINISTIC_ADALN_ENABLED:
+        return deterministic_index_select(source, indices)
+    return source.index_select(0, indices)
+
+
+def _deterministic_modulate_scale_shift(x, shift, scale, indices):
+    selected_scale = deterministic_index_select(scale, indices)
+    selected_shift = deterministic_index_select(shift, indices)
+    return (x * (1.0 + selected_scale) + selected_shift).to(x.dtype)
+
+
+def _deterministic_modulate_gate(x, gate, other, indices):
+    selected_gate = deterministic_index_select(gate, indices)
+    return (x + selected_gate * other).to(x.dtype)
+
+
+def apply_minimax_h3_deterministic_adaln():
+    """Remove repeated-index atomic accumulation from H3 AdaLN backward."""
+    global _H3_DETERMINISTIC_ADALN_ENABLED
+    _H3_DETERMINISTIC_ADALN_ENABLED = True
+    _h3_dit._modulate_scale_shift = _deterministic_modulate_scale_shift
+    _h3_dit._modulate_gate = _deterministic_modulate_gate
+    print(
+        "[MiniMax-H3][deterministic-adaln] enabled repeated-index backward",
+        flush=True,
+    )
 
 
 class _MiniMaxH3FusedRoPE(torch.autograd.Function):
@@ -283,8 +316,8 @@ def apply_minimax_h3_adaln_proj_compile():
 def _h3_norm_modulation_candidate(norm, x, shift, scale, indices):
     h = norm(x)
     return (
-        h * (1.0 + scale.index_select(0, indices))
-        + shift.index_select(0, indices)
+        h * (1.0 + _h3_index_select(scale, indices))
+        + _h3_index_select(shift, indices)
     ).to(h.dtype)
 
 
@@ -350,8 +383,8 @@ def _h3_final_layer_candidate(self, x, *, t_emb, inverse_indices):
     shift, scale = modulation.chunk(proj.expand_ratio, dim=-1)
     h = self.norm(x)
     h = (
-        h * (1.0 + scale.index_select(0, inverse_indices))
-        + shift.index_select(0, inverse_indices)
+        h * (1.0 + _h3_index_select(scale, inverse_indices))
+        + _h3_index_select(shift, inverse_indices)
     ).to(h.dtype)
     return self.video_out(h), self.audio_out(h)
 
