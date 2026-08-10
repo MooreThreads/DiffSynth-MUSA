@@ -542,8 +542,10 @@ def launch_data_process_task_patched(
 
     if IS_MUSA:
         torch.musa.empty_cache()
+        torch.musa.reset_peak_memory_stats()
     else:
         torch.cuda.empty_cache()
+        torch.cuda.reset_peak_memory_stats()
 
     # Override repeat=1: each sample only needs to be encoded once.
     dataset.repeat = 1

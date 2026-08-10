@@ -17,6 +17,9 @@ sys.path.insert(0, PROJECT_ROOT)
 # Keep all device compatibility changes in the project patch layer.
 import diffsynth_musa_patches
 from diffsynth_musa_patches.core.data.minimax_h3 import LoadMiniMaxH3Audio
+from diffsynth_musa_patches.fsdp.custom_comm import (
+    apply_fsdp2_custom_comm_empty_root_compat,
+)
 from diffsynth_musa_patches.models.minimax_h3_dit import (
     apply_minimax_h3_varlen_attention,
     apply_minimax_h3_deterministic_adaln,
@@ -49,6 +52,7 @@ import diffsynth.pipelines.minimax_h3_audio_video as _h3_audio_video
 _attention = importlib.import_module("diffsynth.core.attention.attention")
 
 
+apply_fsdp2_custom_comm_empty_root_compat()
 apply_minimax_h3_varlen_attention()
 _H3_DETERMINISTIC_ADALN = os.environ.get(
     "MINIMAX_H3_DETERMINISTIC_ADALN", "0"

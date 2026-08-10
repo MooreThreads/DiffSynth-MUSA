@@ -25,6 +25,8 @@ export MINIMAX_H3_HYBRID_FLASH MINIMAX_H3_HYBRID_FLASH_LAYERS
 # The requested FSDP2 validation consumes the existing preprocessing cache.
 STAGE="${STAGE:-train}"
 
+export TORCH_MUSA_FSDP2_COMM_TYPE="${TORCH_MUSA_FSDP2_COMM_TYPE:-0}"
+
 source "${PROJECT_ROOT}/examples/minimax_h3/model_training/setup_env.sh" "${NUM_GPUS_PER_NODE}"
 source "${PROJECT_ROOT}/.venv/bin/activate"
 
