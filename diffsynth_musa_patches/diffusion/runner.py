@@ -638,6 +638,31 @@ def launch_h3_training_task(accelerator, dataset, model, model_logger, args):
         ) as handle:
             json.dump(vars(args), handle, indent=2, ensure_ascii=False, default=str)
 
+    trainable_named_parameters = [
+        (name, parameter)
+        for name, parameter in model.named_parameters()
+        if parameter.requires_grad
+    ]
+    if args.lora_base_model is not None:
+        unexpected_trainable = [
+            name
+            for name, _ in trainable_named_parameters
+            if ".lora_A." not in name and ".lora_B." not in name
+        ]
+        if unexpected_trainable:
+            raise RuntimeError(
+                "MiniMax-H3 LoRA unexpectedly left non-LoRA parameters trainable: "
+                f"{unexpected_trainable[:20]}"
+            )
+    if accelerator.is_main_process:
+        print(
+            "[TrainableParameters] "
+            f"mode={'lora' if args.lora_base_model is not None else 'full'} "
+            f"tensors={len(trainable_named_parameters)} "
+            f"numel={sum(parameter.numel() for _, parameter in trainable_named_parameters)}",
+            flush=True,
+        )
+
     # FusedAdamW avoids the regular AdamW foreach path that previously OOMed
     # this 33B FSDP2 run in torch._foreach_sqrt. Its API has no foreach kwarg;
     # foreach=False applies only if the fused MUSA optimizer is unavailable.
@@ -683,11 +708,13 @@ def launch_h3_training_task(accelerator, dataset, model, model_logger, args):
     log_file = None
     if accelerator.is_main_process:
         log_path = os.path.join(args.output_path, "log.csv")
-        log_file = open(log_path, "a", encoding="utf-8")
-        log_file.write(
-            "optimization_step,loss,step_time_s,dit_fwd_bwd_time_s,"
-            "sequence_lengths,micro_steps,mfu_percent\n"
-        )
+        resume_log = args.resume_from_checkpoint is not None and os.path.exists(log_path)
+        log_file = open(log_path, "a" if resume_log else "w", encoding="utf-8")
+        if not resume_log or os.path.getsize(log_path) == 0:
+            log_file.write(
+                "optimization_step,loss,step_time_s,dit_fwd_bwd_time_s,"
+                "sequence_lengths,micro_steps,mfu_percent\n"
+            )
         log_file.flush()
         print(f"[TrainingLog] {log_path}", flush=True)
 
@@ -761,6 +788,12 @@ def launch_h3_training_task(accelerator, dataset, model, model_logger, args):
                             f"{mfu_metrics.micro_steps},{mfu_metrics.mfu_percent:.4f}\n"
                         )
                         log_file.flush()
+                    model_logger.on_step_end(
+                        accelerator,
+                        model,
+                        save_steps=args.save_steps,
+                        loss=loss_value,
+                    )
                     mfu_accumulator.reset()
                     accumulated_sequence_lengths = []
                     progress.update(1)
@@ -777,6 +810,11 @@ def launch_h3_training_task(accelerator, dataset, model, model_logger, args):
             f"Training ended after {global_step} optimization steps; "
             f"expected {args.max_train_steps}."
         )
+    model_logger.on_training_end(
+        accelerator,
+        model,
+        save_steps=args.save_steps,
+    )
     accelerator.wait_for_everyone()
     if accelerator.is_main_process:
         print(

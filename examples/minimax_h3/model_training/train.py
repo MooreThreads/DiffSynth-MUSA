@@ -347,6 +347,32 @@ class MiniMaxH3TrainingModule(DiffusionTrainingModule):
             ),
         }
 
+    def export_trainable_state_dict(self, state_dict, remove_prefix=None):
+        """Export LoRA weights without leaking activation-checkpoint wrappers.
+
+        PyTorch's checkpoint wrapper removes ``._checkpoint_wrapped_module``
+        from state-dict keys, while ``named_parameters()`` keeps it.  Normalize
+        the trainable names before filtering so hybrid-checkpointed H3 blocks
+        are not silently omitted from LoRA checkpoints.
+        """
+        wrapper_prefix = "._checkpoint_wrapped_module"
+        trainable_param_names = {
+            name.replace(wrapper_prefix, "")
+            for name, param in self.named_parameters()
+            if param.requires_grad
+        }
+        state_dict = {
+            name: param
+            for name, param in state_dict.items()
+            if name in trainable_param_names
+        }
+        if remove_prefix is not None:
+            state_dict = {
+                name[len(remove_prefix):] if name.startswith(remove_prefix) else name: param
+                for name, param in state_dict.items()
+            }
+        return state_dict
+
     def parse_extra_inputs(self, data, extra_inputs, inputs_shared):
         keyframes, keyframe_indices = [], []
         for extra_input in extra_inputs:
