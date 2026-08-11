@@ -28,6 +28,7 @@ export NNODES="${NNODES:-1}"
 export NODE_RANK="${NODE_RANK:-0}"
 export MASTER_ADDR="${MASTER_ADDR:-127.0.0.1}"
 export MASTER_PORT="${MASTER_PORT:-29500}"
+export TORCH_MUSA_FSDP2_COMM_TYPE=1
 
 python -m accelerate.commands.accelerate_cli launch \
   --config_file "$ACCELERATE_CONFIG" \
@@ -47,15 +48,17 @@ python -m accelerate.commands.accelerate_cli launch \
   --num_frames 81 \
   --dataset_repeat 100 \
   --gradient_accumulation_steps 1 \
-  --model_id_with_origin_paths "/path/to/models/Wan2.1-T2V-14B:diffusion_pytorch_model*.safetensors,/path/to/models/Wan2.1-T2V-14B:models_t5_umt5-xxl-enc-bf16.pth,/path/to/models/Wan2.1-T2V-14B:Wan2.1_VAE.pth" \
+  --model_id_with_origin_paths "/data/musa_tmp_share/shiyu.yang/models/Wan2.1-T2V-14B:diffusion_pytorch_model*.safetensors,/data/musa_tmp_share/shiyu.yang/models/Wan2.1-T2V-14B:models_t5_umt5-xxl-enc-bf16.pth,/data/musa_tmp_share/shiyu.yang/models/Wan2.1-T2V-14B:Wan2.1_VAE.pth" \
   --learning_rate 1e-5 \
   --num_epochs 2 \
   --remove_prefix_in_ckpt "pipe.dit." \
-  --output_path "./models/train/Wan2.1-T2V-14B-full-torch29" \
+  --output_path "./models/train/Wan2.1-T2V-14B-full-video" \
   --trainable_models "dit" \
   --save_steps 100 \
   --initialize_model_on_cpu \
+  --max_train_steps 15 \
   --batch_size 1 \
   --recompute_num_layers 40 \
+  --enable_hybrid_checkpoint \
   --dataset_num_workers 4 \
   "$@"

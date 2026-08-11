@@ -237,7 +237,28 @@ class WanTrainingModule(DiffusionTrainingModule):
     # =========================================================================
     # Step 1: VAE Encode - Encode videos to latents
     # =========================================================================
-    def step_vae_encode(self, videos_list, vae, tiled=False, first_frames=None):
+    @staticmethod
+    def _get_text_encoder_first_block_param_group(text_encoder):
+        if text_encoder is None or not hasattr(text_encoder, "_get_fsdp_state"):
+            return None
+        if not hasattr(text_encoder, "blocks") or len(text_encoder.blocks) == 0:
+            return None
+        first_block = text_encoder.blocks[0]
+        if not hasattr(first_block, "_get_fsdp_state"):
+            return None
+
+        # FSDP normally performs this initialization in root_pre_forward. It
+        # must be complete before using the same internal forward-prefetch path.
+        text_encoder._get_fsdp_state()._lazy_init()
+        return first_block._get_fsdp_state()._fsdp_param_group
+
+    def step_vae_encode(
+        self,
+        videos_list,
+        vae,
+        tiled=False,
+        first_frames=None,
+    ):
         """Step 1: VAE Encode - Encode videos to latent space.
 
         Optionally also encode first-frame images for I2V training (y tensor).
@@ -278,8 +299,17 @@ class WanTrainingModule(DiffusionTrainingModule):
             video_tensor = video_tensor.to(dtype=vae_dtype)
             preprocessed_videos.append(video_tensor)
 
-        # Encode videos to latents
-        latents = vae.encode(preprocessed_videos, device=vae_device, tiled=tiled)
+        is_image_batch = all(len(video) == 1 for video in videos_list)
+        if is_image_batch and not tiled:
+            # WanVideoVAE.encode loops over the list and runs the VAE once per
+            # sample. For images, combine [C, 1, H, W] samples into one
+            # [B, C, 1, H, W] tensor and encode the full batch at once.
+            video_batch = torch.stack(preprocessed_videos, dim=0)
+            latents = vae.single_encode(video_batch, device=vae_device)
+        else:
+            # Preserve the original per-sample behavior for multi-frame videos
+            # and tiled encoding.
+            latents = vae.encode(preprocessed_videos, device=vae_device, tiled=tiled)
         latents = latents.to(dtype=self.pipe.torch_dtype, device=vae_device)
 
         result = {
@@ -323,7 +353,7 @@ class WanTrainingModule(DiffusionTrainingModule):
     # =========================================================================
     # Step 2: Text Encode - Encode prompts to embeddings
     # =========================================================================
-    def step_text_encode(self, prompts, text_encoder):
+    def step_text_encode(self, prompts, text_encoder, tokenized=None):
         """Step 2: Text Encode - Encode text prompts to embeddings.
 
         Args:
@@ -338,8 +368,21 @@ class WanTrainingModule(DiffusionTrainingModule):
         if not prompts:
             raise ValueError("No prompts provided for text encoding")
 
-        # Tokenize
-        ids, mask = self.pipe.tokenizer(prompts, return_mask=True, add_special_tokens=True)
+        # Tokenize on CPU unless precomputed tokens are provided by the caller.
+        if tokenized is None:
+            ids, mask = self.pipe.tokenizer(
+                prompts, return_mask=True, add_special_tokens=True
+            )
+        else:
+            ids, mask = tokenized
+
+        # Avoid running the frozen text encoder over trailing padding. Restore
+        # the original length afterwards to keep the DiT input shape stable.
+        original_seq_len = ids.shape[1]
+        seq_lens = mask.gt(0).sum(dim=1).long()
+        max_seq_len = int(seq_lens.max().item())
+        ids = ids[:, :max_seq_len]
+        mask = mask[:, :max_seq_len]
 
         # Load text encoder to device
         self.pipe.load_models_to_device(["text_encoder"])
@@ -352,10 +395,14 @@ class WanTrainingModule(DiffusionTrainingModule):
         # Encode
         prompt_embs = text_encoder(ids, mask)
 
+        seq_lens = seq_lens.tolist()
         # Zero out padding positions
-        seq_lens = mask.gt(0).sum(dim=1).long()
         for i, v in enumerate(seq_lens):
             prompt_embs[i, v:] = 0
+        if max_seq_len < original_seq_len:
+            prompt_embs = torch.nn.functional.pad(
+                prompt_embs, (0, 0, 0, original_seq_len - max_seq_len)
+            )
 
         # Convert to DiT dtype
         if self.pipe.dit is not None:
@@ -555,12 +602,27 @@ class WanTrainingModule(DiffusionTrainingModule):
 
         # ========== Step 1: VAE Encode ==========
         with torch.no_grad():
-            vae_outputs = self.step_vae_encode(videos_list, vae, tiled=False, first_frames=first_frames)
+            vae_outputs = self.step_vae_encode(
+                videos_list,
+                vae,
+                tiled=False,
+                first_frames=first_frames,
+            )
             latents = vae_outputs["latents"]
             num_frames = vae_outputs["num_frames"]
             y = vae_outputs.get("y", None)
 
         # ========== Step 2: Text Encode ==========
+        # Start text-encoder AllGather after VAE so it overlaps only with CPU
+        # tokenization below, not VAE conv kernels.
+        text_param_group = self._get_text_encoder_first_block_param_group(text_encoder)
+        if text_param_group is not None:
+            from torch.distributed.fsdp._fully_shard._fsdp_param_group import (
+                FSDPParamGroup,
+            )
+
+            FSDPParamGroup._prefetch_unshard(text_param_group, "forward")
+
         with torch.no_grad():
             context = self.step_text_encode(prompts, text_encoder)
 
@@ -762,6 +824,8 @@ def wan_parser():
                           help="Batch size per GPU. WARNING: Video training needs huge VRAM!")
     parser.add_argument("--recompute_num_layers", type=int, default=None,
                           help="Number of layers to apply gradient checkpointing (recompute). Only the first N layers will use recompute. If None, all layers use recompute.")
+    parser.add_argument("--enable_hybrid_checkpoint", default=False, action="store_true",
+                          help="Apply hybrid selective activation checkpointing and CPU offload to all DiT blocks.")
     parser.add_argument("--enable_profiling", default=False, action="store_true",
                           help="Enable full training-loop profiling.")
     parser.add_argument("--log_interval", type=int, default=1,

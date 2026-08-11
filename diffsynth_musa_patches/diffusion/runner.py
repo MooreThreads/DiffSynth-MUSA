@@ -150,6 +150,31 @@ def video_collate_fn(batch):
 
     return collated
 
+def _synchronize_if_needed(accelerator):
+    """Synchronize GPU to get accurate timing for async operations."""
+    if IS_MUSA:
+        torch.musa.synchronize()
+    else:
+        torch.cuda.synchronize()
+
+
+def _prepare_vae_for_compile(vae, device):
+    """Compile only the inner VAE encode with AOT eager."""
+    vae_dtype = next(vae.parameters()).dtype
+    vae.scale = [
+        value.to(device=device, dtype=vae_dtype)
+        if torch.is_tensor(value) else value
+        for value in vae.scale
+    ]
+    vae.model.encode = torch.compile(
+        vae.model.encode,
+        backend="aot_eager",
+        fullgraph=False,
+        dynamic=False,
+    )
+    print("[VAE] Compiled inner encode with aot_eager backend (no Inductor/Triton)")
+
+
 def launch_training_task_patched(
     accelerator,
     dataset,
@@ -186,6 +211,35 @@ def launch_training_task_patched(
         use_torch_fused=not IS_MUSA,
         foreach=False,
     )
+
+    # Hybrid checkpointing owns the per-block recompute path, so apply it
+    # before accelerator.prepare() and disable the existing checkpoint wrapper.
+    if args is not None and getattr(args, 'enable_hybrid_checkpoint', False):
+        if not IS_MUSA:
+            raise RuntimeError("--enable_hybrid_checkpoint currently requires MUSA")
+        from hybrid_checkpoint import (
+            _apply_hybrid_sac_to_transformer_block,
+            set_hybrid_offload_handler,
+        )
+
+        dit_blocks = model.pipe.dit.blocks
+        recompute_num_layers = getattr(args, 'recompute_num_layers', None)
+        if recompute_num_layers is None:
+            num_hybrid_layers = len(dit_blocks)
+        else:
+            num_hybrid_layers = min(max(recompute_num_layers, 0), len(dit_blocks))
+
+        if num_hybrid_layers > 0:
+            set_hybrid_offload_handler(num_hybrid_layers)
+            for idx in range(num_hybrid_layers):
+                dit_blocks[idx] = _apply_hybrid_sac_to_transformer_block(dit_blocks[idx])
+        model.use_gradient_checkpointing = False
+        model.use_gradient_checkpointing_offload = False
+        print(
+            f"[HybridCheckpoint] Wrapped DiT blocks [0, {num_hybrid_layers}) "
+            f"({num_hybrid_layers} of {len(dit_blocks)} blocks); "
+            "disabled the existing gradient checkpoint path"
+        )
 
     # Scheduler with optional linear warmup
     warmup_steps = getattr(args, 'warmup_steps', 0) if args is not None else 0
@@ -328,27 +382,33 @@ def launch_training_task_patched(
     # Sync pipe.device to actual device after FSDP2/DDP wrapping.
     # With --initialize_model_on_cpu, pipe.device is "cpu" but models are now on GPU.
     accelerator.unwrap_model(model).pipe.device = accelerator.device
-
-
-    # FSDP2 explicit prefetch (only when device_mesh is provided AND DiT blocks are FSDP-wrapped)
-    if device_mesh is not None and hasattr(model.pipe.dit.blocks[0], 'set_modules_to_forward_prefetch'):
+    
+    
+    # Hybrid checkpoint wrappers contain the actual FSDP2 modules. Prefetch APIs
+    # must receive those inner FSDP modules, not the outer activation wrappers.
+    fsdp_dit_blocks = [
+        getattr(block, '_checkpoint_wrapped_module', block)
+        for block in model.pipe.dit.blocks
+    ]
+    if device_mesh is not None and hasattr(fsdp_dit_blocks[0], 'set_modules_to_forward_prefetch'):
         explicit_prefetch_layer_num = int(os.environ.get("FSDP_EXPLICIT_PREFETCH_LAYER_NUM", "0"))
-        num_dit_blocks = len(model.pipe.dit.blocks)
+        num_dit_blocks = len(fsdp_dit_blocks)
         if explicit_prefetch_layer_num > 0:
-            for idx, block in enumerate(model.pipe.dit.blocks):
+            for idx, block in enumerate(fsdp_dit_blocks):
                 if idx >= num_dit_blocks - explicit_prefetch_layer_num:
                     break
-                layers_to_prefetch = [model.pipe.dit.blocks[idx + j] for j in range(1, explicit_prefetch_layer_num + 1)]
+                layers_to_prefetch = [fsdp_dit_blocks[idx + j] for j in range(1, explicit_prefetch_layer_num + 1)]
                 block.set_modules_to_forward_prefetch(layers_to_prefetch)
-            for idx, block in enumerate(model.pipe.dit.blocks):
+            for idx, block in enumerate(fsdp_dit_blocks):
                 if idx < explicit_prefetch_layer_num:
                     continue
-                layers_to_prefetch = [model.pipe.dit.blocks[idx - j] for j in range(1, explicit_prefetch_layer_num + 1)]
+                layers_to_prefetch = [fsdp_dit_blocks[idx - j] for j in range(1, explicit_prefetch_layer_num + 1)]
                 block.set_modules_to_backward_prefetch(layers_to_prefetch)
 
 
     if vae is not None:
         vae.to(accelerator.device)
+        _prepare_vae_for_compile(vae, accelerator.device)
 
     if IS_MUSA:
         torch.musa.empty_cache()
@@ -536,6 +596,7 @@ def launch_data_process_task_patched(
 
     device = accelerator.device
     vae.to(device)
+    _prepare_vae_for_compile(vae, device)
     text_encoder.to(device)
     if image_encoder is not None:
         image_encoder.to(device)

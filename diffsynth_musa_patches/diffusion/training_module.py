@@ -1,10 +1,14 @@
 """
-Training Module Patch - Fix local path handling in parse_path_or_model_id.
+Training Module patches for local model paths and checkpoint export.
 
 The issue: parse_path_or_model_id treats `/path/to/model:file_pattern` as remote
 model ID even when the path exists, because os.path.exists() fails for glob patterns.
 
 Additionally, parse_model_configs ignores the `path` attribute from the returned config.
+
+Hybrid checkpoint wrappers also add `_checkpoint_wrapped_module` to names returned
+by `named_parameters()`, while state-dict hooks remove it. Canonicalizing those names
+keeps wrapped trainable parameters from being filtered out during checkpoint export.
 
 This patch is device-agnostic (works for both CUDA and MUSA).
 """
@@ -77,6 +81,17 @@ def _patch_parse_model_configs(original_func):
     return wrapper
 
 
+def _patch_trainable_param_names(original_func):
+    """Match checkpoint-wrapped parameter names to their state-dict keys."""
+    def wrapper(self):
+        trainable_param_names = original_func(self)
+        return {
+            name.replace("_checkpoint_wrapped_module.", "")
+            for name in trainable_param_names
+        }
+    return wrapper
+
+
 def apply_training_module():
 
     original_parse_path = training_module.DiffusionTrainingModule.parse_path_or_model_id
@@ -84,6 +99,9 @@ def apply_training_module():
 
     original_parse_configs = training_module.DiffusionTrainingModule.parse_model_configs
     training_module.DiffusionTrainingModule.parse_model_configs = _patch_parse_model_configs(original_parse_configs)
+
+    original_trainable_param_names = training_module.DiffusionTrainingModule.trainable_param_names
+    training_module.DiffusionTrainingModule.trainable_param_names = _patch_trainable_param_names(original_trainable_param_names)
 
 
 apply_training_module()
