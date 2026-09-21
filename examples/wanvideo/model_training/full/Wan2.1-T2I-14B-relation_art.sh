@@ -12,11 +12,13 @@ source "${SCRIPT_DIR}/../setup_env.sh" "${NUM_GPUS_PER_NODE}"
 # Dataset Configuration
 # ============================================================
 
+export AUTO_FUSED_OPS_LEVEL=0
+
 DATASET_PATH="/path/to/datasets/mtwan_assets/"
 DATASET_NAME="${DATASET_PATH}/relaion-art-train"
 DATASET_META_NAME="${DATASET_PATH}/relation_art_diffsynth_filtered.json"
 
-MODEL_PATH="/data/musa_tmp_share/shiyu.yang/models/Wan2.1-T2V-14B"
+MODEL_PATH="/path/to/models/Wan2.1-T2V-14B"
 MODEL="${MODEL_PATH}:diffusion_pytorch_model*.safetensors"
 MODEL+=",${MODEL_PATH}:models_t5_umt5-xxl-enc-bf16.pth"
 MODEL+=",${MODEL_PATH}:Wan2.1_VAE.pth"
@@ -70,15 +72,16 @@ nohup python -m accelerate.commands.accelerate_cli launch \
   --output_path "$OUTPUT_PATH" \
   --trainable_models "dit" \
   --save_steps 100000 \
-  --max_train_steps 45 \
+  --max_train_steps 100 \
   --initialize_model_on_cpu \
   --batch_size 8 \
   --recompute_num_layers 4 \
-  --enable_hybrid_checkpoint \
   --dataset_num_workers 8 \
   "$@" >"$LOG_PATH" 2>&1 &
 
 # --enable_profiling \
+# --skip_pretrained_weights \
+# --enable_hybrid_checkpoint \
 
 TRAIN_PID=$!
 echo -e "\033[33m Training started in background (PID: ${TRAIN_PID})\033[0m"

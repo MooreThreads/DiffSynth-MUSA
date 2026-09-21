@@ -14,12 +14,21 @@ source "${SCRIPT_DIR}/../setup_env.sh" "${NUM_GPUS_PER_NODE}"
 DATASET_NAME="/path/to/datasets/OpenVidHD/videos"
 DATASET_META_NAME="/path/to/datasets/OpenVidHD/metadata.csv"
 
-echo "=============================================="
-echo "Dataset Configuration"
-echo "=============================================="
-echo "  - Base path: $DATASET_NAME"
-echo "  - Metadata: $DATASET_META_NAME"
-echo "=============================================="
+MODEL_PATH="/path/to/models/Wan2.1-T2V-14B"
+MODEL="${MODEL_PATH}:diffusion_pytorch_model*.safetensors"
+MODEL+=",${MODEL_PATH}:models_t5_umt5-xxl-enc-bf16.pth"
+MODEL+=",${MODEL_PATH}:Wan2.1_VAE.pth"
+
+DATETIME="${DATETIME:-$(date +%Y%m%d_%H%M%S)}"
+OUTPUT_PATH="${SCRIPT_DIR}/outputs/Wan2.1-T2V-14B_openvidhd/${DATETIME}"
+LOG_PATH="${SCRIPT_DIR}/logs/Wan2.1-T2V-14B_openvidhd/${DATETIME}.log"
+
+echo "Training Wan2.1-T2V-14B_openvidhd information:" 
+echo -e "\033[32m  - Base path: $DATASET_NAME\033[0m"
+echo -e "\033[32m  - Metadata: $DATASET_META_NAME\033[0m"
+echo -e "\033[32m  - Model: $MODEL\033[0m"
+echo -e "\033[32m  - Output path: $OUTPUT_PATH\033[0m"
+echo -e "\033[32m  - Log path: $LOG_PATH\033[0m"
 
 source "${PROJECT_ROOT}/.venv/bin/activate"
 
@@ -29,8 +38,11 @@ export NODE_RANK="${NODE_RANK:-0}"
 export MASTER_ADDR="${MASTER_ADDR:-127.0.0.1}"
 export MASTER_PORT="${MASTER_PORT:-29500}"
 export TORCH_MUSA_FSDP2_COMM_TYPE=1
+export PROFILER_SAVE_DIR="${SCRIPT_DIR}/profiler_result/Wan2.1-T2I-14B_relation_art-full/${DATETIME}"
 
-python -m accelerate.commands.accelerate_cli launch \
+mkdir -p "$(dirname "$LOG_PATH")"
+
+nohup python -m accelerate.commands.accelerate_cli launch \
   --config_file "$ACCELERATE_CONFIG" \
   --num_processes "$((NNODES * NUM_GPUS_PER_NODE))" \
   --num_machines "${NNODES}" \
@@ -48,17 +60,25 @@ python -m accelerate.commands.accelerate_cli launch \
   --num_frames 81 \
   --dataset_repeat 100 \
   --gradient_accumulation_steps 1 \
-  --model_id_with_origin_paths "/data/musa_tmp_share/shiyu.yang/models/Wan2.1-T2V-14B:diffusion_pytorch_model*.safetensors,/data/musa_tmp_share/shiyu.yang/models/Wan2.1-T2V-14B:models_t5_umt5-xxl-enc-bf16.pth,/data/musa_tmp_share/shiyu.yang/models/Wan2.1-T2V-14B:Wan2.1_VAE.pth" \
+  --model_id_with_origin_paths "$MODEL" \
   --learning_rate 1e-5 \
   --num_epochs 2 \
   --remove_prefix_in_ckpt "pipe.dit." \
-  --output_path "./models/train/Wan2.1-T2V-14B-full-video" \
+  --output_path "$OUTPUT_PATH" \
   --trainable_models "dit" \
-  --save_steps 100 \
+  --save_steps 100000 \
   --initialize_model_on_cpu \
-  --max_train_steps 15 \
+  --max_train_steps 100000 \
   --batch_size 1 \
   --recompute_num_layers 40 \
   --enable_hybrid_checkpoint \
   --dataset_num_workers 4 \
-  "$@"
+  "$@" > "$LOG_PATH" 2>&1 &
+
+# --enable_profiling \
+# --skip_pretrained_weights \
+# --enable_hybrid_checkpoint \
+
+TRAIN_PID=$!
+echo -e "\033[33m Training started in background (PID: ${TRAIN_PID})\033[0m"
+
