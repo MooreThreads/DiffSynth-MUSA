@@ -57,7 +57,7 @@ def maybe_enable_profiling(args, global_step):
      # fetch profiler related env
     wait_steps = int(os.getenv("PROFILER_WAIT_STEPS", 0))
     warmup_steps = int(os.getenv("PROFILER_WARMUP_STEPS", "3"))
-    active_steps = int(os.getenv("PROFILER_ACTIVE_STEPS", "1"))
+    active_steps = int(os.getenv("PROFILER_ACTIVE_STEPS", "3"))
     repeat_num = int(os.getenv("PROFILER_REPEAT_NUM", "0"))
     profile_freq = int(os.getenv("PROFILER_FREQ", "10"))
     current_time = datetime.now().strftime("%Y.%m.%d-%H:%M:%S")

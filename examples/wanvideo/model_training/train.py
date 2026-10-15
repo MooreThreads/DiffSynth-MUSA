@@ -1,8 +1,12 @@
-import torch, os, argparse, accelerate, warnings, time
+import torch, os, argparse, accelerate, warnings
 import sys
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", ".."))
 
 import diffsynth_musa_patches
+from diffsynth_musa_patches.model_flops import (
+    wan_text_encoder_flops,
+    wan_vae_encode_flops,
+)
 
 from diffsynth.core import UnifiedDataset
 from diffsynth.core.data.operators import LoadVideo, LoadAudio, ImageCropAndResize, ToAbsolutePath
@@ -10,6 +14,31 @@ from diffsynth.pipelines.wan_video import WanVideoPipeline, ModelConfig
 from diffsynth.diffusion import *
 
 os.environ["TOKENIZERS_PARALLELISM"] = "false"
+
+
+def build_fsdp_plugin_from_environment():
+    """Keep BF16 computation and let the launcher select FSDP2 gradient reduction precision."""
+    reduce_dtype_name = os.environ.get("DIFFSYNTH_FSDP_REDUCE_DTYPE", "fp32")
+    reduce_dtype = {
+        "bf16": torch.bfloat16,
+        "fp16": torch.float16,
+        "fp32": torch.float32,
+    }.get(reduce_dtype_name.lower())
+    if reduce_dtype is None:
+        raise ValueError(
+            "DIFFSYNTH_FSDP_REDUCE_DTYPE must be one of: bf16, fp16, fp32; "
+            f"got {reduce_dtype_name!r}"
+        )
+    return accelerate.FullyShardedDataParallelPlugin(
+        fsdp_version=2,
+        auto_wrap_policy="transformer_based_wrap",
+        transformer_cls_names_to_wrap=["DiTBlock"],
+        mixed_precision_policy={
+            "param_dtype": torch.bfloat16,
+            "reduce_dtype": reduce_dtype,
+            "output_dtype": torch.bfloat16,
+        },
+    )
 
 
 class _DummyTokenizer:
@@ -348,6 +377,15 @@ class WanTrainingModule(DiffusionTrainingModule):
 
             result["y"] = torch.cat(y_list, dim=0)
 
+        # Both encodes are frozen forward passes; account for every invocation.
+        self._mfu_vae_flops = wan_vae_encode_flops(
+            vae, len(videos_list), num_frames, height, width
+        )
+        if "y" in result:
+            self._mfu_vae_flops += wan_vae_encode_flops(
+                vae, len(first_frames), num_frames, height, width
+            )
+
         return result
 
     # =========================================================================
@@ -383,6 +421,9 @@ class WanTrainingModule(DiffusionTrainingModule):
         max_seq_len = int(seq_lens.max().item())
         ids = ids[:, :max_seq_len]
         mask = mask[:, :max_seq_len]
+        self._mfu_text_flops = wan_text_encoder_flops(
+            text_encoder, ids.shape[0], ids.shape[1]
+        )
 
         # Load text encoder to device
         self.pipe.load_models_to_device(["text_encoder"])
@@ -533,11 +574,7 @@ class WanTrainingModule(DiffusionTrainingModule):
         self._mfu_context_length = int(context.shape[1])
         if getattr(dit_model, "has_image_input", False) and clip_feature is not None:
             self._mfu_context_length += int(clip_feature.shape[1])
-        diffsynth_musa_patches.synchronize_if_needed()
-        dit_fwd_start_time = time.perf_counter()
         noise_pred = self.pipe.model_fn(**models, **batch_inputs)
-        diffsynth_musa_patches.synchronize_if_needed()
-        self._dit_fwd_time = time.perf_counter() - dit_fwd_start_time
 
         return {
             "noise_pred": noise_pred,
@@ -763,8 +800,6 @@ class WanTrainingModule(DiffusionTrainingModule):
         inputs_shared.setdefault("use_gradient_checkpointing_offload", self.use_gradient_checkpointing_offload)
         inputs_shared.setdefault("recompute_num_layers", self.recompute_num_layers)
 
-        self._dit_fwd_start_time = time.time()
-
         # ========== Training: full pipeline with DiT ==========
         if inputs_shared.get("_is_batched", False):
             batch_data = inputs_shared["_batched_data"]
@@ -782,18 +817,12 @@ class WanTrainingModule(DiffusionTrainingModule):
                 _restore_image_encoder = True
 
             inputs = (inputs_shared, inputs_posi, inputs_nega)
-            _t0 = time.time()
             inputs = self.transfer_data_to_device(inputs, self.pipe.device, self.pipe.torch_dtype)
-            self._transfer_time = time.time() - _t0
 
-            _t1 = time.time()
             for unit in self.pipe.units:
                 inputs = self.pipe.unit_runner(unit, self.pipe, *inputs)
-            self._units_time = time.time() - _t1
 
-            self._dit_fwd_start_time = time.time()
             loss = self.task_to_loss[self.task](self.pipe, *inputs)
-            self._loss_time = time.time() - self._dit_fwd_start_time
 
             if _restore_text_encoder:
                 self.pipe.text_encoder = None
@@ -877,8 +906,17 @@ if __name__ == "__main__":
         gradient_accumulation_steps=args.gradient_accumulation_steps,
         log_with=log_with,
         project_dir=args.output_path,
+        fsdp_plugin=build_fsdp_plugin_from_environment(),
         kwargs_handlers=[accelerate.DistributedDataParallelKwargs(find_unused_parameters=args.find_unused_parameters)],
     )
+
+    if accelerator.is_fsdp2:
+        policy = accelerator.state.fsdp_plugin.mixed_precision_policy
+        accelerator.print(
+            f"[FSDP2] mixed precision: param_dtype={policy.param_dtype}, "
+            f"reduce_dtype={policy.reduce_dtype}, output_dtype={policy.output_dtype}",
+            flush=True,
+        )
 
     # Create DeviceMesh for manual FSDP2 sharding of text_encoder/image_encoder
     # This is independent of accelerator's distributed backend (FSDP, DeepSpeed, etc.)

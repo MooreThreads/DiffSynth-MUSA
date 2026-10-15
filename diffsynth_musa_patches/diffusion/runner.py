@@ -1,4 +1,5 @@
 import torch
+from torch.distributed.fsdp import FSDPModule
 import random
 import numpy as np
 import functools
@@ -23,9 +24,6 @@ import diffsynth
 import contextlib
 from ..profiling import maybe_enable_profiling
 from ..optim import create_adamw
-
-_MFU_PEAK_TFLOPS_PER_DEVICE = BF16_PEAK_TFLOPS_PER_DEVICE
-
 
 def calculate_mfu(
     flops_per_device,
@@ -150,14 +148,6 @@ def video_collate_fn(batch):
 
     return collated
 
-def _synchronize_if_needed(accelerator):
-    """Synchronize GPU to get accurate timing for async operations."""
-    if IS_MUSA:
-        torch.musa.synchronize()
-    else:
-        torch.cuda.synchronize()
-
-
 def _prepare_vae_for_compile(vae, device):
     """Compile only the inner VAE encode with AOT eager."""
     vae_dtype = next(vae.parameters()).dtype
@@ -277,14 +267,18 @@ def launch_training_task_patched(
     mfu_hidden_size = int(dit_model.dim)
     mfu_ffn_dim = int(dit_model.blocks[0].ffn_dim)
     mfu_num_layers = len(dit_model.blocks)
-    mfu_accumulator = MFUAccumulator()
+    # Accumulate the logical work on this rank over all micro-steps in one
+    # optimizer step. Frozen VAE/text encoder passes count forward FLOPs only.
+    step_total_flops = 0
+    micro_steps = 0
     if accelerator.is_main_process:
         print(
             "[MFUConfig] "
             f"hidden_size={mfu_hidden_size}, ffn_dim={mfu_ffn_dim}, "
             f"num_layers={mfu_num_layers}, factor=3, "
             f"peak_per_device={BF16_PEAK_TFLOPS_PER_DEVICE:.1f} TFLOPS, "
-            "time_basis=dit_forward_backward_only",
+            "time_basis=end_to_end_optimizer_step, "
+            "components=dit_forward_backward+vae_encode+text_encoder_forward",
             flush=True,
         )
 
@@ -294,7 +288,13 @@ def launch_training_task_patched(
         num_workers = 0  # GPU tensors can't be shared across DataLoader worker processes
         print(f"[CacheMode] Loading .pth directly to {accelerator.device}, num_workers=0")
 
-    dl_kwargs = dict(shuffle=True, num_workers=num_workers, generator=g, worker_init_fn=worker_init_fn)
+    dl_kwargs = dict(
+        shuffle=True, num_workers=num_workers, generator=g,
+        worker_init_fn=worker_init_fn, in_order=True,
+    )
+    if not dataset.load_from_cache:
+        # Drain worker IPC and PIL deserialization in the pin-memory thread.
+        dl_kwargs["pin_memory"] = True
     if dataset.load_from_cache:
         # Cache data is a tuple, not a dict — must use simple collate
         dataloader = torch.utils.data.DataLoader(
@@ -310,6 +310,10 @@ def launch_training_task_patched(
         dataloader = torch.utils.data.DataLoader(
             dataset, collate_fn=lambda x: x[0], **dl_kwargs
         )
+
+    if accelerator.is_main_process:
+        print(f"[InputPipeline] pin_memory={dataloader.pin_memory}, "
+              f"in_order={dataloader.in_order}", flush=True)
 
     device_mesh = getattr(args, 'device_mesh', None) if args is not None else None
 
@@ -379,17 +383,34 @@ def launch_training_task_patched(
         model, optimizer, dataloader, scheduler
     )
 
+    # Keep root parameters unsharded from forward through backward.
+    root_model = accelerator.unwrap_model(model)
+    if isinstance(root_model, FSDPModule):
+        root_model.set_reshard_after_forward(False, recurse=False)
+
     # Sync pipe.device to actual device after FSDP2/DDP wrapping.
     # With --initialize_model_on_cpu, pipe.device is "cpu" but models are now on GPU.
-    accelerator.unwrap_model(model).pipe.device = accelerator.device
-    
-    
+    root_model.pipe.device = accelerator.device
+
+    # Traverse checkpoint wrappers too, so every DiT FSDP module uses SUM.
+    # for module in accelerator.unwrap_model(model).pipe.dit.modules():
+    #    if isinstance(module, FSDPModule):
+    #        module.set_force_sum_reduction_for_comms(True)
+
     # Hybrid checkpoint wrappers contain the actual FSDP2 modules. Prefetch APIs
     # must receive those inner FSDP modules, not the outer activation wrappers.
     fsdp_dit_blocks = [
         getattr(block, '_checkpoint_wrapped_module', block)
         for block in model.pipe.dit.blocks
     ]
+    keep_last_n_blocks_unsharded = int(os.environ.get("FSDP_KEEP_LAST_N_BLOCKS_UNSHARDED", "0"))
+    if keep_last_n_blocks_unsharded < 0:
+        raise ValueError("FSDP_KEEP_LAST_N_BLOCKS_UNSHARDED must be non-negative")
+    if keep_last_n_blocks_unsharded > 0:
+        for block in fsdp_dit_blocks[-keep_last_n_blocks_unsharded:]:
+            if isinstance(block, FSDPModule):
+                block.set_reshard_after_forward(False, recurse=False)
+
     if device_mesh is not None and hasattr(fsdp_dit_blocks[0], 'set_modules_to_forward_prefetch'):
         explicit_prefetch_layer_num = int(os.environ.get("FSDP_EXPLICIT_PREFETCH_LAYER_NUM", "0"))
         num_dit_blocks = len(fsdp_dit_blocks)
@@ -432,7 +453,7 @@ def launch_training_task_patched(
     if accelerator.is_main_process:
         os.makedirs(log_dir, exist_ok=True)
         loss_log_file = open(loss_log_path, 'a')
-        loss_log_file.write('step,loss,loss_avg,epoch,step_time_s,dit_fwd_bwd_time_s,transfer_time_s,units_time_s,loss_time_s,bwd_time_s,micro_steps,mfu_percent\n')
+        loss_log_file.write('step,loss,loss_avg,epoch,step_time_s,total_tflops_per_device,micro_steps,mfu_percent\n')
         loss_log_file.flush()
         print(f"[LossLog] Writing to {loss_log_path}")
 
@@ -444,14 +465,21 @@ def launch_training_task_patched(
         pass
 
     global_step = 0
-    step_start_time = time.time()
+    step_start_time = time.perf_counter()
     # --- End loss logging setup ---
 
     accum_steps = accelerator.gradient_accumulation_steps
     total_accums = (len(dataloader) // accum_steps) * num_epochs
     if max_train_steps is not None:
         total_accums = min(total_accums, max_train_steps)
-    pbar = tqdm(total=total_accums, desc="Training")
+    pbar = tqdm(
+        total=total_accums,
+        desc="Training",
+        disable=not accelerator.is_main_process,
+        # Keep tqdm's elapsed/remaining display and show the exact MFU step time
+        # in the postfix instead of tqdm's smoothed s/it rate.
+        bar_format="{l_bar}{bar}| {n_fmt}/{total_fmt} [{elapsed}<{remaining}{postfix}]",
+    )
 
     with maybe_enable_profiling(args, global_step) as profiler:
         for epoch_id in range(num_epochs):
@@ -464,22 +492,8 @@ def launch_training_task_patched(
                         loss = model({}, inputs=data, vae=vae, text_encoder=text_encoder, image_encoder=image_encoder)
                     else:
                         loss = model(data, vae=vae, text_encoder=text_encoder, image_encoder=image_encoder)
-                    _t_after_fwd = time.time()
-                    synchronize_if_needed()
-                    dit_bwd_start_time = time.perf_counter()
                     accelerator.backward(loss)
-                    synchronize_if_needed()
-                    dit_bwd_time = time.perf_counter() - dit_bwd_start_time
-                    _t_after_bwd = time.time()
                     _uw = accelerator.unwrap_model(model)
-                    dit_fwd_time = getattr(_uw, '_dit_fwd_time', None)
-                    if dit_fwd_time is None:
-                        raise RuntimeError(
-                            "MFU timing metadata is missing; expected DiT forward time "
-                            "from WanTrainingModule.step_dit_forward"
-                        )
-                    dit_fwd_bwd_time = dit_fwd_time + dit_bwd_time
-
                     micro_batch_size = int(getattr(_uw, '_mfu_batch_size', batch_size))
                     sequence_length = int(getattr(_uw, '_mfu_sequence_length', 0))
                     context_length = int(getattr(_uw, '_mfu_context_length', 0))
@@ -488,17 +502,17 @@ def launch_training_task_patched(
                             "MFU shape metadata is missing; expected positive DiT sequence "
                             "and context lengths from WanTrainingModule.step_dit_forward"
                         )
-                    mfu_accumulator.add(
-                        wan_dit_flops(
-                            micro_batch_size,
-                            sequence_length,
-                            context_length,
-                            hidden_size=mfu_hidden_size,
-                            ffn_dim=mfu_ffn_dim,
-                            num_layers=mfu_num_layers,
-                        ),
-                        dit_fwd_bwd_time,
+                    step_total_flops += wan_dit_flops(
+                        micro_batch_size,
+                        sequence_length,
+                        context_length,
+                        hidden_size=mfu_hidden_size,
+                        ffn_dim=mfu_ffn_dim,
+                        num_layers=mfu_num_layers,
                     )
+                    step_total_flops += int(getattr(_uw, '_mfu_vae_flops', 0)) if vae is not None else 0
+                    step_total_flops += int(getattr(_uw, '_mfu_text_flops', 0)) if text_encoder is not None else 0
+                    micro_steps += 1
 
                     if max_grad_norm is not None:
                         accelerator.clip_grad_norm_(model.parameters(), max_grad_norm)
@@ -510,29 +524,39 @@ def launch_training_task_patched(
                     # --- Log loss ---
                     if accelerator.sync_gradients:
                         # Gather loss from all ranks and compute average
-                        loss_tensor = torch.tensor([loss.item()], device=accelerator.device)
-                        gathered_losses = accelerator.gather(loss_tensor)
-                        loss_val = gathered_losses.mean().item()
+                        # Reuse the existing loss collective to gather every
+                        # rank's actual FLOPs (variable video lengths differ).
+                        local_flops = torch.tensor(
+                            [step_total_flops], dtype=torch.float64,
+                            device=accelerator.device,
+                        )
+                        local_metrics = torch.cat(
+                            (loss.detach().reshape(1).to(torch.float64), local_flops)
+                        )
+                        gathered_metrics = accelerator.gather(local_metrics).reshape(-1, 2).cpu()
+                        loss_val = gathered_metrics[:, 0].mean().item()
+                        total_tflops = gathered_metrics[:, 1].mean().item() / 1e12
                         loss_window.append(loss_val)
                         loss_avg = sum(loss_window) / len(loss_window)
                         lr = optimizer.param_groups[0]['lr']
                         # Write to CSV file every step (main process only)
-                        step_time = time.time() - step_start_time
-                        step_start_time = time.time()
-                        mfu_metrics = mfu_accumulator.snapshot()
-                        mfu = mfu_metrics.mfu
+                        step_end_time = time.perf_counter()
+                        step_time = step_end_time - step_start_time
+                        step_start_time = step_end_time
+                        mfu = total_tflops / (
+                            step_time * BF16_PEAK_TFLOPS_PER_DEVICE
+                        )
                         pbar.set_postfix(
-                            loss=f"{loss_val:.4f}",
-                            epoch=epoch_id,
-                            mfu=f"{mfu * 100:.2f}%",
+                            {
+                                "epoch": epoch_id,
+                                "loss": f"{loss_val:.4f}",
+                                "step_time_s": f"{step_time:.3f}",
+                                "mfu": f"{mfu * 100:.2f}%",
+                            },
                             refresh=False,
                         )
-                        _transfer = getattr(_uw, '_transfer_time', 0.0)
-                        _units = getattr(_uw, '_units_time', 0.0)
-                        _loss_compute = getattr(_uw, '_loss_time', 0.0)
-                        _bwd_time = _t_after_bwd - _t_after_fwd
                         if loss_log_file is not None:
-                            loss_log_file.write(f'{global_step},{loss_val:.8f},{loss_avg:.8f},{epoch_id},{step_time:.3f},{mfu_metrics.dit_fwd_bwd_time_s:.3f},{_transfer:.3f},{_units:.3f},{_loss_compute:.3f},{_bwd_time:.3f},{mfu_metrics.micro_steps},{mfu_metrics.mfu_percent:.4f}\n')
+                            loss_log_file.write(f'{global_step},{loss_val:.8f},{loss_avg:.8f},{epoch_id},{step_time:.3f},{total_tflops:.6f},{micro_steps},{mfu * 100:.4f}\n')
                             loss_log_file.flush()
                         # Tensorboard / accelerator tracker every log_interval
                         if global_step % log_interval == 0:
@@ -544,7 +568,8 @@ def launch_training_task_patched(
                                 'train/mfu_percent': mfu * 100,
                             }, step=global_step)
                         global_step += 1
-                        mfu_accumulator.reset()
+                        step_total_flops = 0
+                        micro_steps = 0
                     # Advance once per complete training iteration, after forward,
                     # backward, optimizer, scheduler, zero_grad, and logging.
                     if profiler is not None:
