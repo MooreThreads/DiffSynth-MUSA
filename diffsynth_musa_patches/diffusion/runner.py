@@ -207,9 +207,9 @@ def launch_training_task_patched(
     if args is not None and getattr(args, 'enable_hybrid_checkpoint', False):
         if not IS_MUSA:
             raise RuntimeError("--enable_hybrid_checkpoint currently requires MUSA")
-        from hybrid_checkpoint import (
-            _apply_hybrid_sac_to_transformer_block,
-            set_hybrid_offload_handler,
+        from torch_musa.distributed import (
+            HybridCheckpointConfig,
+            apply_hybrid_checkpoint,
         )
 
         dit_blocks = model.pipe.dit.blocks
@@ -220,9 +220,10 @@ def launch_training_task_patched(
             num_hybrid_layers = min(max(recompute_num_layers, 0), len(dit_blocks))
 
         if num_hybrid_layers > 0:
-            set_hybrid_offload_handler(num_hybrid_layers)
-            for idx in range(num_hybrid_layers):
-                dit_blocks[idx] = _apply_hybrid_sac_to_transformer_block(dit_blocks[idx])
+            apply_hybrid_checkpoint(
+                dit_blocks,
+                HybridCheckpointConfig(num_layers=num_hybrid_layers),
+            )
         model.use_gradient_checkpointing = False
         model.use_gradient_checkpointing_offload = False
         print(
