@@ -1,6 +1,5 @@
 /data
 /models
-/scripts
 /diffusers
 /.vscode
 *.pkl
@@ -17,6 +16,7 @@
 log*.txt
 
 output/
+.ci_output/
 logs/
 checkpoints/
 tboard/
@@ -50,3 +50,4 @@ eggs/
 
 .venv/
 *.egg-info
+.workbuddy

@@ -21,7 +21,7 @@ NUM_GPUS="${1:-8}"
 MODE="${2:-fsdp2}"
 
 # --- Detect backend ---
-if [ -z "${ACCELERATOR_BACKEND}" ]; then
+if [ -z "${ACCELERATOR_BACKEND:-}" ]; then
     if command -v musa-smi &>/dev/null || [ -d "/usr/local/musa" ]; then
         export ACCELERATOR_BACKEND="musa"
     else
