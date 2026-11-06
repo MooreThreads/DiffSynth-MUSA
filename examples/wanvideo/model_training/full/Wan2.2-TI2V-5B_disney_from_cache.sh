@@ -1,3 +1,16 @@
+
+
+MODEL_DIR="${MODEL_DIR:-/path/to/models/Wan2.2-TI2V-5B}"
+TOKENIZER_PATH="${TOKENIZER_PATH:-${MODEL_DIR}/google/umt5-xxl/}"
+MODEL_PATHS=$(cat <<EOF
+[
+  ["${MODEL_DIR}/diffusion_pytorch_model-00001-of-00003.safetensors", "${MODEL_DIR}/diffusion_pytorch_model-00002-of-00003.safetensors", "${MODEL_DIR}/diffusion_pytorch_model-00003-of-00003.safetensors"],
+  "${MODEL_DIR}/models_t5_umt5-xxl-enc-bf16.pth",
+  "${MODEL_DIR}/Wan2.2_VAE.pth"
+]
+EOF
+)
+export DIFFSYNTH_SKIP_DOWNLOAD=true
 #!/bin/bash
 
 # ============================================================
@@ -41,7 +54,8 @@ python -m accelerate.commands.accelerate_cli launch \
   --parallelism_config_dp_shard_size "${NUM_GPUS_PER_NODE}" \
   "${PROJECT_ROOT}/examples/wanvideo/model_training/train.py" \
   --dataset_base_path "$CACHE_PATH" \
-  --model_id_with_origin_paths "/path/to/models/Wan2.2-TI2V-5B:diffusion_pytorch_model*.safetensors,/path/to/models/Wan2.2-TI2V-5B:models_t5_umt5-xxl-enc-bf16.pth,/path/to/models/Wan2.2-TI2V-5B:Wan2.2_VAE.pth" \
+  --model_paths "$MODEL_PATHS" \
+  --tokenizer_path "$TOKENIZER_PATH" \
   --trainable_models "dit" \
   --task "sft:train" \
   --initialize_model_on_cpu \

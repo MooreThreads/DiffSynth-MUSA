@@ -14,6 +14,20 @@ source "${SCRIPT_DIR}/../setup_env.sh" "${NUM_GPUS_PER_NODE}"
 DATASET_NAME="/path/to/datasets/demo_video_dataset/videos"
 DATASET_META_NAME="/path/to/datasets/demo_video_dataset/metadata.csv"
 
+MODEL_DIR="${MODEL_DIR:-/path/to/models/Wan2.1-I2V-14B-480P}"
+TOKENIZER_PATH="${TOKENIZER_PATH:-${MODEL_DIR}/google/umt5-xxl/}"
+MODEL_PATHS=$(cat <<EOF
+[
+  ["${MODEL_DIR}/diffusion_pytorch_model-00001-of-00007.safetensors", "${MODEL_DIR}/diffusion_pytorch_model-00002-of-00007.safetensors", "${MODEL_DIR}/diffusion_pytorch_model-00003-of-00007.safetensors", "${MODEL_DIR}/diffusion_pytorch_model-00004-of-00007.safetensors", "${MODEL_DIR}/diffusion_pytorch_model-00005-of-00007.safetensors", "${MODEL_DIR}/diffusion_pytorch_model-00006-of-00007.safetensors", "${MODEL_DIR}/diffusion_pytorch_model-00007-of-00007.safetensors"],
+  "${MODEL_DIR}/models_t5_umt5-xxl-enc-bf16.pth",
+  "${MODEL_DIR}/Wan2.1_VAE.pth",
+  "${MODEL_DIR}/models_clip_open-clip-xlm-roberta-large-vit-huge-14.pth"
+]
+EOF
+)
+export DIFFSYNTH_SKIP_DOWNLOAD=true
+
+
 echo "=============================================="
 echo "Dataset Configuration"
 echo "=============================================="
@@ -47,7 +61,8 @@ python -m accelerate.commands.accelerate_cli launch \
   --num_frames 81 \
   --dataset_repeat 100 \
   --gradient_accumulation_steps 4 \
-  --model_id_with_origin_paths "/path/to/models/Wan2.1-I2V-14B-480P:diffusion_pytorch_model*.safetensors,/path/to/models/Wan2.1-I2V-14B-480P:models_t5_umt5-xxl-enc-bf16.pth,/path/to/models/Wan2.1-I2V-14B-480P:Wan2.1_VAE.pth,/path/to/models/Wan2.1-I2V-14B-480P:models_clip_open-clip-xlm-roberta-large-vit-huge-14.pth" \
+  --model_paths "$MODEL_PATHS" \
+  --tokenizer_path "$TOKENIZER_PATH" \
   --learning_rate 1e-5 \
   --num_epochs 2 \
   --remove_prefix_in_ckpt "pipe.dit." \

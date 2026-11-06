@@ -37,6 +37,10 @@ downloads/
 eggs/
 .eggs/
 
+# Python package build artifacts
+/build/
+/dist/
+
 # tmp files
 .swp
 .swo

@@ -14,11 +14,18 @@ source "${SCRIPT_DIR}/../setup_env.sh" "${NUM_GPUS_PER_NODE}"
 DATASET_NAME="/path/to/datasets/OpenVidHD/videos"
 DATASET_META_NAME="/path/to/datasets/OpenVidHD/metadata.csv"
 
-MODEL_PATH="/path/to/models/Wan2.1-T2V-14B"
-MODEL="${MODEL_PATH}:diffusion_pytorch_model*.safetensors"
-MODEL+=",${MODEL_PATH}:models_t5_umt5-xxl-enc-bf16.pth"
-MODEL+=",${MODEL_PATH}:Wan2.1_VAE.pth"
-
+MODEL_PATH="${MODEL_PATH:-/path/to/models/Wan2.1-T2V-14B}"
+TOKENIZER_PATH="${TOKENIZER_PATH:-${MODEL_PATH}/google/umt5-xxl/}"
+MODEL_PATHS="[\
+[\"${MODEL_PATH}/diffusion_pytorch_model-00001-of-00006.safetensors\",\
+\"${MODEL_PATH}/diffusion_pytorch_model-00002-of-00006.safetensors\",\
+\"${MODEL_PATH}/diffusion_pytorch_model-00003-of-00006.safetensors\",\
+\"${MODEL_PATH}/diffusion_pytorch_model-00004-of-00006.safetensors\",\
+\"${MODEL_PATH}/diffusion_pytorch_model-00005-of-00006.safetensors\",\
+\"${MODEL_PATH}/diffusion_pytorch_model-00006-of-00006.safetensors\"],\
+\"${MODEL_PATH}/models_t5_umt5-xxl-enc-bf16.pth\",\
+\"${MODEL_PATH}/Wan2.1_VAE.pth\"]"
+export DIFFSYNTH_SKIP_DOWNLOAD=true
 DATETIME="${DATETIME:-$(date +%Y%m%d_%H%M%S)}"
 OUTPUT_PATH="${SCRIPT_DIR}/outputs/Wan2.1-T2V-14B_openvidhd/${DATETIME}"
 LOG_PATH="${SCRIPT_DIR}/logs/Wan2.1-T2V-14B_openvidhd/${DATETIME}.log"
@@ -27,7 +34,7 @@ PROFILER_DIR="${SCRIPT_DIR}/profiler_result/Wan2.1-T2V-14B_openvidhd/${DATETIME}
 echo "Training Wan2.1-T2V-14B_openvidhd information:"
 echo -e "\033[32m  - Base path: $DATASET_NAME\033[0m"
 echo -e "\033[32m  - Metadata: $DATASET_META_NAME\033[0m"
-echo -e "\033[32m  - Model: $MODEL\033[0m"
+echo -e "\033[32m  - Model: $MODEL_PATHS\033[0m"
 echo -e "\033[32m  - Profiler trace path: $PROFILER_DIR\033[0m"
 echo -e "\033[32m  - Output path: $OUTPUT_PATH\033[0m"
 echo -e "\033[32m  - Log path: $LOG_PATH\033[0m"
@@ -76,7 +83,8 @@ nohup python "${SCRIPT_DIR}/../accelerate_numa_launch.py" \
   --num_frames 81 \
   --dataset_repeat 100 \
   --gradient_accumulation_steps 1 \
-  --model_id_with_origin_paths "$MODEL" \
+  --model_paths "$MODEL_PATHS" \
+  --tokenizer_path "$TOKENIZER_PATH" \
   --learning_rate 1e-5 \
   --num_epochs 2 \
   --remove_prefix_in_ckpt "pipe.dit." \
@@ -86,9 +94,7 @@ nohup python "${SCRIPT_DIR}/../accelerate_numa_launch.py" \
   --initialize_model_on_cpu \
   --max_train_steps 1000 \
   --batch_size 1 \
-  --enable_hybrid_checkpoint \
   --recompute_num_layers 40 \
-  --enable_hybrid_checkpoint \
   --dataset_num_workers 4 \
   "$@" > "$LOG_PATH" 2>&1 &
 

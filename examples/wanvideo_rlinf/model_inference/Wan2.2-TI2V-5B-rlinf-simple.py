@@ -21,7 +21,7 @@ from tqdm import tqdm
 sys.path.insert(0, "<WORKSPACE>/<UPSTREAM_DIFFSYNTH_ROOT>")
 sys.path.insert(0, "<PROJECT_ROOT>")
 
-import diffsynth_musa_patches
+import diffsynth_musa
 from diffsynth.pipelines.wan_video import WanVideoPipeline, ModelConfig
 
 

@@ -18,10 +18,18 @@ DATASET_PATH="/path/to/datasets/mtwan_assets/"
 DATASET_NAME="${DATASET_PATH}/relaion-art-train"
 DATASET_META_NAME="${DATASET_PATH}/relation_art_diffsynth_filtered.json"
 
-MODEL_PATH="/path/to/models/Wan2.1-T2V-14B"
-MODEL="${MODEL_PATH}:diffusion_pytorch_model*.safetensors"
-MODEL+=",${MODEL_PATH}:models_t5_umt5-xxl-enc-bf16.pth"
-MODEL+=",${MODEL_PATH}:Wan2.1_VAE.pth"
+MODEL_PATH="${MODEL_PATH:-/path/to/models/Wan2.1-T2V-14B}"
+TOKENIZER_PATH="${TOKENIZER_PATH:-${MODEL_PATH}/google/umt5-xxl/}"
+MODEL_PATHS="[\
+[\"${MODEL_PATH}/diffusion_pytorch_model-00001-of-00006.safetensors\",\
+\"${MODEL_PATH}/diffusion_pytorch_model-00002-of-00006.safetensors\",\
+\"${MODEL_PATH}/diffusion_pytorch_model-00003-of-00006.safetensors\",\
+\"${MODEL_PATH}/diffusion_pytorch_model-00004-of-00006.safetensors\",\
+\"${MODEL_PATH}/diffusion_pytorch_model-00005-of-00006.safetensors\",\
+\"${MODEL_PATH}/diffusion_pytorch_model-00006-of-00006.safetensors\"],\
+\"${MODEL_PATH}/models_t5_umt5-xxl-enc-bf16.pth\",\
+\"${MODEL_PATH}/Wan2.1_VAE.pth\"]"
+export DIFFSYNTH_SKIP_DOWNLOAD=true
 
 DATETIME="${DATETIME:-$(date +%Y%m%d_%H%M%S)}"
 OUTPUT_PATH="${SCRIPT_DIR}/outputs/Wan2.1-T2I-14B_relation_art-full/${DATETIME}"
@@ -30,7 +38,7 @@ LOG_PATH="${SCRIPT_DIR}/logs/Wan2.1-T2I-14B_relation_art-full/${DATETIME}.log"
 echo "Training information:"
 echo -e "\033[32m  - Base path: $DATASET_NAME\033[0m"
 echo -e "\033[32m  - Metadata: $DATASET_META_NAME\033[0m"
-echo -e "\033[32m  - Model: $MODEL\033[0m"
+echo -e "\033[32m  - Model: $MODEL_PATHS\033[0m"
 echo -e "\033[32m  - Output path: $OUTPUT_PATH\033[0m"
 echo -e "\033[32m  - Log path: $LOG_PATH\033[0m"
 
@@ -65,14 +73,15 @@ nohup python -m accelerate.commands.accelerate_cli launch \
   --dataset_repeat 1 \
   --gradient_accumulation_steps 4 \
   --reshard_grad_accumulation \
-  --model_id_with_origin_paths "$MODEL" \
+  --model_paths "$MODEL_PATHS" \
+  --tokenizer_path "$TOKENIZER_PATH" \
   --learning_rate 1e-5 \
   --num_epochs 30 \
   --remove_prefix_in_ckpt "pipe.dit." \
   --output_path "$OUTPUT_PATH" \
   --trainable_models "dit" \
   --save_steps 100000 \
-  --max_train_steps 100 \
+  --max_train_steps 1000 \
   --initialize_model_on_cpu \
   --batch_size 8 \
   --recompute_num_layers 4 \

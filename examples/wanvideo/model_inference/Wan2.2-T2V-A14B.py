@@ -4,13 +4,13 @@ import os
 import sys
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", ".."))
 
-import diffsynth_musa_patches
+import diffsynth_musa
 
 from diffsynth.utils.data import save_video, VideoData
 from diffsynth.pipelines.wan_video import WanVideoPipeline, ModelConfig
 
 # Auto-detect device type (MUSA or CUDA)
-if diffsynth_musa_patches.IS_MUSA:
+if diffsynth_musa.IS_MUSA:
     target_device = "musa:1"
     try:
         total_vram = torch.musa.mem_get_info(target_device)[1] / (1024 ** 3)
@@ -42,8 +42,8 @@ lora_model_path = None
 # Wan2.2 uses dual DiT (high_noise + low_noise)
 if sft_model_path is None:
     dit_model_configs = [
-        ModelConfig(model_id=model_base_path, origin_file_pattern="high_noise_model/diffusion_pytorch_model*.safetensors", skip_download=True, **vram_config),
-        ModelConfig(model_id=model_base_path, origin_file_pattern="low_noise_model/diffusion_pytorch_model*.safetensors", skip_download=True, **vram_config),
+        ModelConfig(path=[os.path.join(model_base_path, "high_noise_model", f"diffusion_pytorch_model-{i:05d}-of-00006.safetensors") for i in range(1, 7)], **vram_config),
+        ModelConfig(path=[os.path.join(model_base_path, "low_noise_model", f"diffusion_pytorch_model-{i:05d}-of-00006.safetensors") for i in range(1, 7)], **vram_config),
     ]
 else:
     dit_model_configs = [
@@ -58,10 +58,10 @@ pipe = WanVideoPipeline.from_pretrained(
     device=target_device,  # MUSA device
     model_configs=[
         *dit_model_configs,
-        ModelConfig(model_id=model_base_path, origin_file_pattern="models_t5_umt5-xxl-enc-bf16.pth", skip_download=True, **vram_config),
-        ModelConfig(model_id=model_base_path, origin_file_pattern="Wan2.1_VAE.pth", skip_download=True, **vram_config),
+        ModelConfig(path=os.path.join(model_base_path, "models_t5_umt5-xxl-enc-bf16.pth"), **vram_config),
+        ModelConfig(path=os.path.join(model_base_path, "Wan2.1_VAE.pth"), **vram_config),
     ],
-    tokenizer_config=ModelConfig(model_id=model_base_path, origin_file_pattern="google/umt5-xxl/", skip_download=True),
+    tokenizer_config=ModelConfig(path=os.path.join(model_base_path, "google/umt5-xxl/")),
     redirect_common_files=False,
     vram_limit=total_vram - 2,  # Leave 2GB for overhead
 )

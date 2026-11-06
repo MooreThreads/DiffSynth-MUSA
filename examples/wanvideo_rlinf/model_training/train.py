@@ -5,18 +5,20 @@ import sys
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", ".."))
 
-import diffsynth_musa_patches
+import diffsynth_musa
 
 # Apply RLinf-specific patches before importing pipeline/loss
-from diffsynth_musa_patches.pipelines.wan_video_rlinf import apply_wan_video_rlinf
-from diffsynth_musa_patches.models.model_loader_rlinf import apply_model_loader_rlinf
+from diffsynth_musa.diffsynth.pipelines.wan_video_rlinf import apply_wan_video_rlinf
+from diffsynth_musa.diffsynth.models.model_loader_rlinf import apply_model_loader_rlinf
 apply_model_loader_rlinf()
 apply_wan_video_rlinf()
 
 from diffsynth.pipelines.wan_video import WanVideoPipeline, ModelConfig
 from diffsynth.diffusion import DiffusionTrainingModule, ModelLogger, FlowMatchSFTLoss
 from diffsynth.diffusion.parsers import add_general_config, add_video_size_config
-from diffsynth_musa_patches.core.data.rlinf_dataset import RLinfNpyDataset
+from diffsynth.models.wan_video_dit import set_to_torch_norm
+
+from diffsynth_musa.diffsynth.core.data.rlinf_dataset import RLinfNpyDataset
 
 os.environ["TOKENIZERS_PARALLELISM"] = "false"
 
@@ -72,6 +74,7 @@ class WanRLinfTrainingModule(DiffusionTrainingModule):
             device=device,
             model_configs=model_configs,
         )
+        set_to_torch_norm([self.pipe.dit])
 
         # The RLinf TI2V-5B model has no text encoder — set to None
         # so the pipeline units (PromptEmbedder) skip text encoding.
@@ -358,7 +361,7 @@ if __name__ == "__main__":
         world_size = torch.distributed.get_world_size()
         local_world_size = int(os.environ.get("LOCAL_WORLD_SIZE", world_size))
         num_nodes = world_size // local_world_size
-        device_type = "musa" if diffsynth_musa_patches.IS_MUSA else "cuda"
+        device_type = "musa" if diffsynth_musa.IS_MUSA else "cuda"
 
         if num_nodes > 1:
             mesh = torch.distributed.DeviceMesh(

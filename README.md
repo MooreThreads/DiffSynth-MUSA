@@ -62,7 +62,7 @@ The patch uses a **dual-backend adaptive** design: it automatically detects the 
 | torch_musa | 2.11.0.post1+992a118 | 由 MUSA 基础镜像提供 / supplied by the MUSA base image |
 | accelerate | 1.12.0 | `requirements.txt` |
 | DiffSynth-Studio | 2.1.0 | uv 安装 / uv install |
-| torchaudio | 2.9.1+cpu | 当前环境使用 CPU wheel / CPU wheel in the current environment |
+| torchaudio | 2.11.0+cpu | 与 PyTorch 2.11.0 对应的 Linux CPU wheel；MUSA `torch` 为 2.11.0.post1，需在目标镜像中验证运行兼容性 |
 | uv | latest | Python 包管理器 |
 
 **中文** — 已验证的 MUSA 驱动及工具链版本：
@@ -125,6 +125,60 @@ cat /usr/local/musa/version.json
 ---
 
 ## 4. 安装指南 / Installation Guide
+
+### 4.0 作为 Python wheel 安装 / Install as a Python wheel
+
+**从当前源码构建 wheel（无需在构建机安装 GPU 运行依赖）**：在仓库根目录运行 `uv build --wheel`，构建产物位于 `dist/diffsynth_musa-2.1.0+torch.musa2.11.0.post2-py3-none-any.whl`。这个纯 Python wheel 不含模型、CUDA/MUSA 二进制包；修改源码或版本号后需要重新构建。构建时确保 `pyproject.toml` 和代码是同一个待交付版本。
+
+```bash
+uv build --wheel
+python -m pip install --no-deps ./dist/diffsynth_musa-2.1.0+torch.musa2.11.0.post2-py3-none-any.whl
+```
+
+将 `.whl` 文件交付客户后，在客户机器上的目标 Python 环境中安装（先按下文准备依赖）：`python -m pip install --no-deps /实际存放路径/diffsynth_musa-2.1.0+torch.musa2.11.0.post2-py3-none-any.whl`。如果使用普通 CUDA 环境且允许 pip 解析依赖，可去掉 `--no-deps`，但请先装好匹配的 PyTorch 栈。建议始终使用目标环境的 `python -m pip`，避免装进错误的解释器。
+
+Wheel 的分发名为 `diffsynth-musa`（导入名 `diffsynth_musa`）。源码版本 `2.1.0+torch_musa2.11.0.post2` 中，公开段 `2.1.0` 对应上游 `diffsynth==2.1.0`，本地版本段标识目标环境的 `torch_musa 2.11.0.post2`；PEP 440 会把下划线规范化为点，因此实际 wheel 文件名及安装后的版本为 `2.1.0+torch.musa2.11.0.post2`。版本标签不负责安装或验证 `torch`、`torch_musa` 的二进制兼容性，仍需按目标环境预装并测试。含本地版本段的构建仅适合直接交付 wheel 或发布至允许本地版本的私有索引，不可上传 PyPI。`pyproject.toml` 声明 wheel 的依赖；`requirements.txt` 是运行示例/CI 的环境清单，不会整体加入 wheel 安装依赖。
+
+The distribution name is `diffsynth-musa` (imported as `diffsynth_musa`). Its source version `2.1.0+torch_musa2.11.0.post2` uses the public segment for upstream `diffsynth==2.1.0` and a local segment to label the targeted torch_musa environment. PEP 440 normalizes the underscore to a dot: the built wheel and installed version use `2.1.0+torch.musa2.11.0.post2`. This label neither installs nor validates the GPU binary stack. Local-version builds can be distributed as wheel files or through an accepting private index, but cannot be uploaded to PyPI.
+
+**已发布版本的安装命令（无需克隆仓库）**：以下命令仅在 `2.1.0+torch.musa2.11.0.post2` 已上传至允许本地版本的私有包索引后可用；该版本**不能上传 PyPI**。写入 `pyproject.toml` 的版本号并不等于已经发布。
+
+```bash
+# 普通 CUDA 环境：先安装匹配的 torch / torchvision，再解析其余依赖
+python -m pip install "diffsynth-musa==2.1.0+torch.musa2.11.0.post2"
+
+# 预装 MUSA 环境：先按下文配齐依赖，再保留镜像中的 GPU 二进制栈
+python -m pip install --no-deps "diffsynth-musa==2.1.0+torch.musa2.11.0.post2"
+```
+
+**预装 MUSA 栈（推荐，沿用主环境）**：请先确保主环境中的 Python 与虚拟环境同版本，并已安装匹配的 `torch`、`torch_musa`、`torchvision`、`flash_attn`、`deepspeed` 等。若持有本仓库，以下步骤用 `requirements.txt` 配齐示例环境，然后安装**已发布的指定版本**；`--no-deps` 保留主环境二进制包，但也要求安装者自行保证包括上游 `diffsynth` 传递依赖在内的所有依赖齐全。
+
+```bash
+uv venv --python 3.10 --system-site-packages
+source .venv/bin/activate
+python -c 'import torch, torch_musa, torchvision; print(torch.__version__, torch_musa.__version__, torchvision.__version__)'
+uv pip install --no-deps -r requirements.txt --index-strategy unsafe-best-match
+python -m pip install --no-deps "diffsynth-musa==2.1.0+torch.musa2.11.0.post2"
+python -c 'import diffsynth_musa, diffsynth; print("diffsynth-musa import OK")'
+python -m pip check
+```
+
+尚未发布时，从仓库构建 wheel 后可改用 `python -m pip install --no-deps dist/diffsynth_musa-2.1.0+torch.musa2.11.0.post2-py3-none-any.whl`；`uv pip install --no-deps .` 仅用于安装当前仓库源码，不是从包索引安装指定版本。若使用私有包索引，请按组织要求配置索引地址或凭据，不要让安装器从错误的同名来源下载。
+
+`pip check` 检查元数据依赖，但不能替代 MUSA 二进制兼容性或推理/训练验证。尤其是 `torchaudio==2.11.0+cpu` 的上游依赖可能与镜像中的 `torch==2.11.0.post1` 不完全一致：安装前先检查主环境是否已有可用的 torchaudio，勿仅凭版本号覆盖原有二进制栈；若检查失败，应在目标镜像中验证兼容组合，而不是忽略失败。
+
+**普通 CUDA 环境**：预装匹配的 `torch` / `torchvision` 后，上方未带 `--no-deps` 的版本化命令会正常解析 `diffsynth==2.1.0` 的传递依赖（其中声明了 `torch>=2.0.0` 和 `torchvision`）；它并不保证自动选到特定 CUDA/MUSA 构建。
+
+**English** — Once published to a private index that accepts local versions (not PyPI), run `python -m pip install "diffsynth-musa==2.1.0+torch.musa2.11.0.post2"` for a CUDA environment with a matching PyTorch stack already installed. On an image with preinstalled MUSA binaries, provision all dependencies first and use `python -m pip install --no-deps "diffsynth-musa==2.1.0+torch.musa2.11.0.post2"` to avoid replacing that stack. Before publication, install a built wheel file instead; `uv pip install --no-deps .` installs the local source tree, not the published release.
+
+安装后，只需在使用前先导入本包即可自动对上游 `diffsynth` 打补丁：
+
+```python
+import diffsynth_musa   # 必须在 import diffsynth 之前
+import diffsynth
+```
+
+> 注意：wheel 只打包 `diffsynth_musa` 代码，不捆绑 `torch`、`torch_musa` 或示例文件。普通安装会根据 `pyproject.toml` 和上游 `diffsynth` 的元数据解析传递依赖（包括 `torch`、`torchvision`、`accelerate` 等）；使用 `--no-deps` 时必须预先配齐这些依赖。`torchada` 由 `requirements.txt` 提供，或在非 `--no-deps` 安装时选择 `[musa]` extra。
 
 ### Base Docker Image
 
@@ -192,10 +246,10 @@ uv pip install --no-deps -r requirements.txt
 ### 4.3 验证安装 / Verify Installation
 
 ```python
-import diffsynth_musa_patches
+import diffsynth_musa
 
 # 检测当前后端 / Check current backend
-if diffsynth_musa_patches.IS_MUSA:
+if diffsynth_musa.IS_MUSA:
     print("Running on Moore Threads MUSA backend")
 else:
     print("Running on NVIDIA CUDA backend")
@@ -212,19 +266,19 @@ else:
 ```python
 import os, sys
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", ".."))
-import diffsynth_musa_patches   # 导入即生效
+import diffsynth_musa   # 导入即生效
 ```
 
 或者，如果当前工作目录就是项目根目录，可以直接：
 
 ```python
-import diffsynth_musa_patches
+import diffsynth_musa
 ```
 
-`diffsynth_musa_patches/__init__.py` 执行以下操作：
-1. `py_patch()` — 为 Python < 3.9 添加 `math.lcm` 兼容
-2. `patch_before_import_diffsynth()` — 在 diffsynth 导入前修补其模块
-3. 各子模块的 `apply_*()` 函数自动在导入时运行
+`diffsynth_musa/__init__.py` 执行以下操作：
+1. `patch_before_import_diffsynth()` — 在 diffsynth 导入前修补其模块
+2. 各子模块的 `apply_*()` 函数自动在导入时运行
+3. 在 MUSA 后端自动 `import torchada`（PyPI 适配包），透明地把 `torch.cuda.*` 重定向到 `torch.musa.*`，替代原先手写的 cuda→musa monkey-patch
 
 **English**
 
@@ -233,19 +287,19 @@ Patches are applied automatically via Python module imports. Add the following a
 ```python
 import os, sys
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", ".."))
-import diffsynth_musa_patches   # Patches applied on import
+import diffsynth_musa   # Patches applied on import
 ```
 
 Or, if your working directory is already the project root:
 
 ```python
-import diffsynth_musa_patches
+import diffsynth_musa
 ```
 
-`diffsynth_musa_patches/__init__.py` performs:
-1. `py_patch()` — Adds `math.lcm` compatibility for Python < 3.9
-2. `patch_before_import_diffsynth()` — Patches diffsynth modules before they're imported
-3. Each submodule's `apply_*()` function runs automatically on import
+`diffsynth_musa/__init__.py` performs:
+1. `patch_before_import_diffsynth()` — Patches diffsynth modules before they're imported
+2. Each submodule's `apply_*()` function runs automatically on import
+3. On the MUSA backend, `import torchada` (PyPI adapter) transparently redirects `torch.cuda.*` to `torch.musa.*`, replacing the hand-written cuda->musa monkey-patch
 
 ---
 
@@ -264,13 +318,13 @@ import torch
 import os, sys
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", ".."))
 
-import diffsynth_musa_patches
+import diffsynth_musa
 
 from diffsynth.utils.data import save_video
 from diffsynth.pipelines.wan_video import WanVideoPipeline, ModelConfig
 
 # 自动检测设备类型 / Auto-detect device type
-if diffsynth_musa_patches.IS_MUSA:
+if diffsynth_musa.IS_MUSA:
     target_device = "musa:0"
     total_vram = torch.musa.mem_get_info("musa")[1] / (1024 ** 3)
 else:
@@ -671,4 +725,10 @@ accelerate launch \
 
 ## 许可证 / License
 
-本项目遵循 DiffSynth-Studio 的原始许可证。/ This project follows DiffSynth-Studio's original license.
+本项目以 **BSD 3-Clause License** 发布（与 `torch_musa` 一致，Copyright © Moore Threads Technology Co., Ltd.），详见仓库根目录的 `LICENSE` 文件。
+
+本补丁在兼容许可下对上游 [DiffSynth-Studio](https://github.com/modelscope/DiffSynth-Studio) 进行导入期 monkey-patch；在开源发布分支正式提交前，将再次核对上游 DiffSynth-Studio 许可证与 BSD-3-Clause 的兼容性（BSD-3 与 Apache/MIT 兼容，风险低）。
+
+**English** — This project is released under the **BSD 3-Clause License** (matching `torch_musa`, Copyright © Moore Threads Technology Co., Ltd.). See the `LICENSE` file at the repository root.
+
+This patch monkey-patches upstream [DiffSynth-Studio](https://github.com/modelscope/DiffSynth-Studio) at import time under a compatible license; upstream license compatibility with BSD-3-Clause will be re-verified before the public open-source release (BSD-3 is compatible with Apache/MIT, low risk).

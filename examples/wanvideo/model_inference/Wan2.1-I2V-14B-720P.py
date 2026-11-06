@@ -4,13 +4,13 @@ import os
 import sys
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", ".."))
 
-import diffsynth_musa_patches
+import diffsynth_musa
 
 from diffsynth.utils.data import save_video, VideoData
 from diffsynth.pipelines.wan_video import WanVideoPipeline, ModelConfig
 
 # Auto-detect device type (MUSA or CUDA)
-if diffsynth_musa_patches.IS_MUSA:
+if diffsynth_musa.IS_MUSA:
     target_device = "musa:0"
     try:
         total_vram = torch.musa.mem_get_info("musa")[1] / (1024 ** 3)
@@ -38,7 +38,7 @@ vram_config = {
 model_base_path = "/path/to/models/Wan2.1-I2V-14B-480P"
 sft_model_path = None
 lora_model_path = None
-dit_model_config = ModelConfig(model_id=model_base_path, origin_file_pattern="diffusion_pytorch_model*.safetensors", skip_download=True, **vram_config) \
+dit_model_config = ModelConfig(path=[os.path.join(model_base_path, f"diffusion_pytorch_model-{i:05d}-of-00007.safetensors") for i in range(1, 8)], **vram_config) \
     if sft_model_path is None else ModelConfig(path=sft_model_path, **vram_config)
 
 pipe = WanVideoPipeline.from_pretrained(
@@ -46,11 +46,11 @@ pipe = WanVideoPipeline.from_pretrained(
     device=target_device,
     model_configs=[
         dit_model_config,
-        ModelConfig(model_id=model_base_path, origin_file_pattern="models_t5_umt5-xxl-enc-bf16.pth", skip_download=True, **vram_config),
-        ModelConfig(model_id=model_base_path, origin_file_pattern="Wan2.1_VAE.pth", skip_download=True, **vram_config),
-        ModelConfig(model_id=model_base_path, origin_file_pattern="models_clip_open-clip-xlm-roberta-large-vit-huge-14.pth", skip_download=True, **vram_config),
+        ModelConfig(path=os.path.join(model_base_path, "models_t5_umt5-xxl-enc-bf16.pth"), **vram_config),
+        ModelConfig(path=os.path.join(model_base_path, "Wan2.1_VAE.pth"), **vram_config),
+        ModelConfig(path=os.path.join(model_base_path, "models_clip_open-clip-xlm-roberta-large-vit-huge-14.pth"), **vram_config),
     ],
-    tokenizer_config=ModelConfig(model_id=model_base_path, origin_file_pattern="google/umt5-xxl/", skip_download=True),
+    tokenizer_config=ModelConfig(path=os.path.join(model_base_path, "google/umt5-xxl/")),
     redirect_common_files=False,
     vram_limit=total_vram - 2,
 )

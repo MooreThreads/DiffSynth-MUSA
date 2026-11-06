@@ -2,8 +2,8 @@ import torch, os, argparse, accelerate, warnings
 import sys
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", ".."))
 
-import diffsynth_musa_patches
-from diffsynth_musa_patches.model_flops import (
+import diffsynth_musa
+from diffsynth_musa.utils.model_flops import (
     wan_text_encoder_flops,
     wan_vae_encode_flops,
 )
@@ -11,6 +11,7 @@ from diffsynth_musa_patches.model_flops import (
 from diffsynth.core import UnifiedDataset
 from diffsynth.core.data.operators import LoadVideo, LoadAudio, ImageCropAndResize, ToAbsolutePath
 from diffsynth.pipelines.wan_video import WanVideoPipeline, ModelConfig
+from diffsynth.models.wan_video_dit import set_to_torch_norm
 from diffsynth.diffusion import *
 
 os.environ["TOKENIZERS_PARALLELISM"] = "false"
@@ -222,6 +223,7 @@ class WanTrainingModule(DiffusionTrainingModule):
             tokenizer_config = ModelConfig(tokenizer_path) if tokenizer_path is not None else ModelConfig(os.path.join(os.path.dirname(model_configs[-1].path), "google/umt5-xxl/"))
             audio_processor_config = self.parse_path_or_model_id(audio_processor_path)
             self.pipe = WanVideoPipeline.from_pretrained(torch_dtype=torch.bfloat16, device=device, model_configs=model_configs, tokenizer_config=tokenizer_config, audio_processor_config=audio_processor_config)
+        set_to_torch_norm([self.pipe.dit])
         self.pipe = self.split_pipeline_units(task, self.pipe, trainable_models, lora_base_model)
 
 
@@ -924,7 +926,7 @@ if __name__ == "__main__":
         world_size = torch.distributed.get_world_size()
         local_world_size = int(os.environ.get("LOCAL_WORLD_SIZE", world_size))
         num_nodes = world_size // local_world_size
-        device_type = "musa" if diffsynth_musa_patches.IS_MUSA else "cuda"
+        device_type = "musa" if diffsynth_musa.IS_MUSA else "cuda"
 
         if num_nodes > 1:
             # HSDP: 2D mesh — shard within node, replicate across nodes
@@ -967,32 +969,45 @@ if __name__ == "__main__":
             "input_audio": ToAbsolutePath(args.dataset_base_path) >> LoadAudio(sr=16000),
         }
     )
-    model = WanTrainingModule(
-        model_paths=args.model_paths,
-        model_id_with_origin_paths=args.model_id_with_origin_paths,
-        tokenizer_path=args.tokenizer_path,
-        audio_processor_path=args.audio_processor_path,
-        trainable_models=args.trainable_models,
-        lora_base_model=args.lora_base_model,
-        lora_target_modules=args.lora_target_modules,
-        lora_rank=args.lora_rank,
-        lora_checkpoint=args.lora_checkpoint,
-        preset_lora_path=args.preset_lora_path,
-        preset_lora_model=args.preset_lora_model,
-        use_gradient_checkpointing=args.use_gradient_checkpointing,
-        use_gradient_checkpointing_offload=args.use_gradient_checkpointing_offload,
-        extra_inputs=args.extra_inputs,
-        fp8_models=args.fp8_models,
-        offload_models=args.offload_models,
-        task=args.task,
-        device="cpu" if args.initialize_model_on_cpu else accelerator.device,
-        max_timestep_boundary=args.max_timestep_boundary,
-        min_timestep_boundary=args.min_timestep_boundary,
-        batch_size=args.batch_size,
-        recompute_num_layers=args.recompute_num_layers,
-        skip_pretrained_weights=args.skip_pretrained_weights,
-        model_arch=args.model_arch,
+    deepspeed_plugin = getattr(accelerator.state, "deepspeed_plugin", None)
+    disable_zero3_model_init = (
+        deepspeed_plugin is not None
+        and deepspeed_plugin.zero_stage == 3
+        and not deepspeed_plugin.zero3_init_flag
     )
+    if disable_zero3_model_init:
+        from transformers.integrations import unset_hf_deepspeed_config
+        unset_hf_deepspeed_config()
+    try:
+        model = WanTrainingModule(
+            model_paths=args.model_paths,
+            model_id_with_origin_paths=args.model_id_with_origin_paths,
+            tokenizer_path=args.tokenizer_path,
+            audio_processor_path=args.audio_processor_path,
+            trainable_models=args.trainable_models,
+            lora_base_model=args.lora_base_model,
+            lora_target_modules=args.lora_target_modules,
+            lora_rank=args.lora_rank,
+            lora_checkpoint=args.lora_checkpoint,
+            preset_lora_path=args.preset_lora_path,
+            preset_lora_model=args.preset_lora_model,
+            use_gradient_checkpointing=args.use_gradient_checkpointing,
+            use_gradient_checkpointing_offload=args.use_gradient_checkpointing_offload,
+            extra_inputs=args.extra_inputs,
+            fp8_models=args.fp8_models,
+            offload_models=args.offload_models,
+            task=args.task,
+            device="cpu" if args.initialize_model_on_cpu else accelerator.device,
+            max_timestep_boundary=args.max_timestep_boundary,
+            min_timestep_boundary=args.min_timestep_boundary,
+            batch_size=args.batch_size,
+            recompute_num_layers=args.recompute_num_layers,
+            skip_pretrained_weights=args.skip_pretrained_weights,
+            model_arch=args.model_arch,
+        )
+    finally:
+        if disable_zero3_model_init:
+            deepspeed_plugin.set_deepspeed_weakref()
     model_logger = ModelLogger(
         os.path.join(args.output_path, "models"),
         remove_prefix_in_ckpt=args.remove_prefix_in_ckpt,

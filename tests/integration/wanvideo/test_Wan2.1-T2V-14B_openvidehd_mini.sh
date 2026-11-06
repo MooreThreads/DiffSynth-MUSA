@@ -23,10 +23,17 @@ export CI_OUTPUT_DIR GUARD_TOL ACCELERATOR_BACKEND
 
 DATASET_NAME="/path/to/datasets/OpenVidHD/videos"
 DATASET_META_NAME="/path/to/datasets/OpenVidHD/metadata.csv"
-MODEL_PATH="/path/to/models/Wan2.1-T2V-14B"
-MODEL="${MODEL_PATH}:diffusion_pytorch_model*.safetensors"
-MODEL+=",${MODEL_PATH}:models_t5_umt5-xxl-enc-bf16.pth"
-MODEL+=",${MODEL_PATH}:Wan2.1_VAE.pth"
+MODEL_PATH="${MODEL_PATH:-/path/to/models/Wan2.1-T2V-14B}"
+TOKENIZER_PATH="${TOKENIZER_PATH:-${MODEL_PATH}/google/umt5-xxl/}"
+export DIFFSYNTH_SKIP_DOWNLOAD=true
+MODEL_PATHS=$(cat <<EOF
+[
+  ["${MODEL_PATH}/diffusion_pytorch_model-00001-of-00006.safetensors", "${MODEL_PATH}/diffusion_pytorch_model-00002-of-00006.safetensors", "${MODEL_PATH}/diffusion_pytorch_model-00003-of-00006.safetensors", "${MODEL_PATH}/diffusion_pytorch_model-00004-of-00006.safetensors", "${MODEL_PATH}/diffusion_pytorch_model-00005-of-00006.safetensors", "${MODEL_PATH}/diffusion_pytorch_model-00006-of-00006.safetensors"],
+  "${MODEL_PATH}/models_t5_umt5-xxl-enc-bf16.pth",
+  "${MODEL_PATH}/Wan2.1_VAE.pth"
+]
+EOF
+)
 
 OUTPUT_PATH="${CI_OUTPUT_DIR:-/ci_output}/t2v_14b_wan21"
 LOG_PATH="${OUTPUT_PATH}/train.log"
@@ -64,7 +71,8 @@ python -m accelerate.commands.accelerate_cli launch \
   --num_frames 17 \
   --dataset_repeat 1 \
   --gradient_accumulation_steps 1 \
-  --model_id_with_origin_paths "$MODEL" \
+  --model_paths "$MODEL_PATHS" \
+  --tokenizer_path "$TOKENIZER_PATH" \
   --learning_rate 1e-5 \
   --num_epochs 2 \
   --remove_prefix_in_ckpt "pipe.dit." \

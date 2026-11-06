@@ -43,10 +43,17 @@ DATASET_PATH="/path/to/datasets/mtwan_assets"
 DATASET_NAME="${DATASET_PATH}/relaion-art-train"
 DATASET_META_NAME="${DATASET_PATH}/relation_art_diffsynth_filtered.json"
 
-MODEL_PATH="/path/to/models/Wan2.1-T2V-14B"
-MODEL="${MODEL_PATH}:diffusion_pytorch_model*.safetensors"
-MODEL+=",${MODEL_PATH}:models_t5_umt5-xxl-enc-bf16.pth"
-MODEL+=",${MODEL_PATH}:Wan2.1_VAE.pth"
+MODEL_PATH="${MODEL_PATH:-/path/to/models/Wan2.1-T2V-14B}"
+TOKENIZER_PATH="${TOKENIZER_PATH:-${MODEL_PATH}/google/umt5-xxl/}"
+export DIFFSYNTH_SKIP_DOWNLOAD=true
+MODEL_PATHS=$(cat <<EOF
+[
+  ["${MODEL_PATH}/diffusion_pytorch_model-00001-of-00006.safetensors", "${MODEL_PATH}/diffusion_pytorch_model-00002-of-00006.safetensors", "${MODEL_PATH}/diffusion_pytorch_model-00003-of-00006.safetensors", "${MODEL_PATH}/diffusion_pytorch_model-00004-of-00006.safetensors", "${MODEL_PATH}/diffusion_pytorch_model-00005-of-00006.safetensors", "${MODEL_PATH}/diffusion_pytorch_model-00006-of-00006.safetensors"],
+  "${MODEL_PATH}/models_t5_umt5-xxl-enc-bf16.pth",
+  "${MODEL_PATH}/Wan2.1_VAE.pth"
+]
+EOF
+)
 
 OUTPUT_PATH="${CI_OUTPUT_DIR:-/ci_output}/t2i_14b"
 LOG_PATH="${OUTPUT_PATH}/train.log"
@@ -87,7 +94,8 @@ python -m accelerate.commands.accelerate_cli launch \
   --dataset_repeat 1 \
   --gradient_accumulation_steps 1 \
   --reshard_grad_accumulation \
-  --model_id_with_origin_paths "$MODEL" \
+  --model_paths "$MODEL_PATHS" \
+  --tokenizer_path "$TOKENIZER_PATH" \
   --learning_rate 1e-5 \
   --num_epochs 30 \
   --remove_prefix_in_ckpt "pipe.dit." \

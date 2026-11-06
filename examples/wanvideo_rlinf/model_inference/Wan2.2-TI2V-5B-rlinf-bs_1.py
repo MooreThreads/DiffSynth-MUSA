@@ -10,9 +10,9 @@ import sys
 
 sys.path.insert(0, "<WORKSPACE>/<UPSTREAM_DIFFSYNTH_ROOT>")
 sys.path.insert(0, "<PROJECT_ROOT>")
-import diffsynth_musa_patches
-from diffsynth_musa_patches.models.model_loader_rlinf import apply_model_loader_rlinf
-from diffsynth_musa_patches.pipelines.wan_video_rlinf import apply_wan_video_rlinf
+import diffsynth_musa
+from diffsynth_musa.diffsynth.models.model_loader_rlinf import apply_model_loader_rlinf
+from diffsynth_musa.diffsynth.pipelines.wan_video_rlinf import apply_wan_video_rlinf
 apply_model_loader_rlinf()
 apply_wan_video_rlinf()
 from diffsynth.utils.data import save_video

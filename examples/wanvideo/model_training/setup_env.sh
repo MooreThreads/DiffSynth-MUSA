@@ -56,6 +56,16 @@ if [ "$ACCELERATOR_BACKEND" = "musa" ]; then
     # MUSA (Moore Threads) Environment
     # ============================================================
     export LD_LIBRARY_PATH=/usr/local/openmpi/lib:/usr/local/musa/lib:${LD_LIBRARY_PATH}
+
+    # Best-effort: ensure torchada (cuda->musa adapter, PyPI) is available so the
+    # shim in diffsynth_musa/__init__.py can activate. Non-fatal: if it
+    # cannot be installed (e.g. no package index in CI), the import falls back to a
+    # warning and training proceeds without the shim (the previous working state).
+    if [ "${SKIP_TORCHADA_PROBE:-0}" != "1" ] && ! /.venv/bin/python -c "import torchada" 2>/dev/null; then
+        uv pip install torchada --nodeps 2>/dev/null \
+            || /.venv/bin/python -m pip install torchada --no-deps --quiet 2>/dev/null \
+            || echo "WARN: torchada unavailable; cuda->musa shim disabled"
+    fi
     export MUSA_VISIBLE_DEVICES="$(seq -s, 0 $((NUM_GPUS - 1)))"
     export MUSA_EXECUTION_TIMEOUT=3200000
     export MCCL_PROTOS=2

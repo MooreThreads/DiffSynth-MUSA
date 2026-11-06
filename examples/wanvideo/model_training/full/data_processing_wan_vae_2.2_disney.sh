@@ -14,6 +14,20 @@ source "${SCRIPT_DIR}/../setup_env.sh" "${NUM_GPUS_PER_NODE}" deepseed
 DATASET_NAME="/path/to/datasets/Tom-and-Jerry-VideoGeneration-Dataset/videos"
 DATASET_META_NAME="/path/to/datasets/Tom-and-Jerry-VideoGeneration-Dataset/metadata.csv"
 
+# Explicit local paths, matching the checkpoint files on disk.
+MODEL_DIR="${MODEL_DIR:-/path/to/models/Wan2.2-TI2V-5B}"
+TOKENIZER_PATH="${TOKENIZER_PATH:-${MODEL_DIR}/google/umt5-xxl/}"
+MODEL_PATHS=$(cat <<EOF
+[
+  ["${MODEL_DIR}/diffusion_pytorch_model-00001-of-00003.safetensors", "${MODEL_DIR}/diffusion_pytorch_model-00002-of-00003.safetensors", "${MODEL_DIR}/diffusion_pytorch_model-00003-of-00003.safetensors"],
+  "${MODEL_DIR}/models_t5_umt5-xxl-enc-bf16.pth",
+  "${MODEL_DIR}/Wan2.2_VAE.pth"
+]
+EOF
+)
+export DIFFSYNTH_SKIP_DOWNLOAD=true
+
+
 echo "=============================================="
 echo "Dataset Configuration"
 echo "=============================================="
@@ -45,7 +59,8 @@ python -m accelerate.commands.accelerate_cli launch \
   --height 352 \
   --width 640 \
   --num_frames 33 \
-  --model_id_with_origin_paths "/path/to/models/Wan2.2-TI2V-5B:diffusion_pytorch_model*.safetensors,/path/to/models/Wan2.2-TI2V-5B:models_t5_umt5-xxl-enc-bf16.pth,/path/to/models/Wan2.2-TI2V-5B:Wan2.2_VAE.pth" \
+  --model_paths "$MODEL_PATHS" \
+  --tokenizer_path "$TOKENIZER_PATH" \
   --trainable_models "dit" \
   --initialize_model_on_cpu \
   --dataset_num_workers 4 \
