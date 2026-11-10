@@ -859,6 +859,8 @@ def wan_parser():
                           help="Apply hybrid selective activation checkpointing and CPU offload to all DiT blocks.")
     parser.add_argument("--enable_profiling", default=False, action="store_true",
                           help="Enable full training-loop profiling.")
+    parser.add_argument("--text_encoder_execution", choices=("compiled", "compiled_no_index_asserts"), default="compiled",
+                          help="Frozen text encoder execution. Compiled keeps MUSA T5 relative-position lookups eager; compiled_no_index_asserts compiles the entire encoder with automatic index bounds checks disabled.")
     parser.add_argument("--log_interval", type=int, default=1,
                           help="Log loss every N optimizer steps.")
     parser.add_argument("--log_with", type=str, default="tensorboard",

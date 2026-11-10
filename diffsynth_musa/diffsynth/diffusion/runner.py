@@ -16,6 +16,29 @@ from tqdm import tqdm
 import diffsynth
 from diffsynth_musa.utils.profiling import maybe_enable_profiling
 
+
+def _compile_text_encoder(text_encoder, device, *, assert_indirect_indexing=True):
+    if not assert_indirect_indexing:
+        # Explicit alternative: compile the complete encoder while disabling
+        # its automatic index bounds checks, including token embeddings.
+        return torch.compile(
+            text_encoder, options={"assert_indirect_indexing": False}
+        )
+    if device.type == "musa":
+        from diffsynth.models.wan_video_text_encoder import T5RelativeEmbedding
+
+        for module in text_encoder.modules():
+            if isinstance(module, T5RelativeEmbedding):
+                # Compiling T5RelativeEmbedding generates device_assert for
+                # its embedding indices. On MUSA these assertions cause large
+                # device waits even with valid indices and a warmed graph.
+                # Keep this module eager to avoid the generated assertions,
+                # while retaining normal bounds checks and compiling the rest
+                # of the frozen text encoder.
+                module.forward = torch.compiler.disable(module.forward)
+    return torch.compile(text_encoder)
+
+
 def _seed_dataloader_worker(worker_id, base_seed):
     worker_seed = int(base_seed) + int(worker_id)
     random.seed(worker_seed)
@@ -274,8 +297,14 @@ def launch_training_task_patched(
         del model.pipe.vae
 
         # Text encoder: may be None for models without text branch (e.g. RLinf TI2V-5B)
-        if getattr(model.pipe, 'text_encoder', None) is not None:
-            text_encoder = torch.compile(model.pipe.text_encoder.to(accelerator.device))
+        if getattr(model.pipe, "text_encoder", None) is not None:
+            text_execution = getattr(args, "text_encoder_execution", "compiled")
+            text_encoder = _compile_text_encoder(
+                model.pipe.text_encoder.to(accelerator.device), accelerator.device,
+                assert_indirect_indexing=text_execution != "compiled_no_index_asserts",
+            )
+            if accelerator.is_main_process:
+                print(f"[TextEncoder] execution={text_execution}", flush=True)
             del model.pipe.text_encoder
 
             # Apply FSDP2 sharding to text_encoder if device_mesh is provided
