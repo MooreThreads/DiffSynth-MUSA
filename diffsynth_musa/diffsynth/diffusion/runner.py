@@ -93,7 +93,21 @@ def video_collate_fn(batch):
     return collated
 
 def _prepare_vae_for_compile(vae, device):
-    """Compile only the inner VAE encode with AOT eager (MUSA only)."""
+    """Prepare VAE convolution layouts and compile inner encode with AOT eager."""
+    if os.environ.get("DIFFSYNTH_VAE_CHANNELS_LAST", "0") == "1":
+        # Wan VAE mixes spatial Conv2d and causal Conv3d layers. Convert only
+        # convolution weights, using the memory format for each tensor rank.
+        torch.nn.utils.convert_conv2d_weight_memory_format(vae, torch.channels_last)
+        torch.nn.utils.convert_conv3d_weight_memory_format(vae, torch.channels_last_3d)
+        conv2d = [module for module in vae.modules() if isinstance(module, torch.nn.Conv2d)]
+        conv3d = [module for module in vae.modules() if isinstance(module, torch.nn.Conv3d)]
+        assert all(module.weight.is_contiguous(memory_format=torch.channels_last) for module in conv2d)
+        assert all(module.weight.is_contiguous(memory_format=torch.channels_last_3d) for module in conv3d)
+        print(
+            f"[VAE] Channels-last convolution weights: Conv2d={len(conv2d)}, "
+            f"Conv3d={len(conv3d)}",
+            flush=True,
+        )
     vae_dtype = next(vae.parameters()).dtype
     vae.scale = [
         value.to(device=device, dtype=vae_dtype)

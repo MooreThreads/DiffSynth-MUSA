@@ -81,6 +81,8 @@ if [ "$ACCELERATOR_BACKEND" = "musa" ]; then
     export TORCH_MCCL_AVOID_RECORD_STREAMS=1
     export PYTORCH_MUSA_ALLOC_CONF="expandable_segments:True"
 
+    export DIFFSYNTH_VAE_CHANNELS_LAST=${DIFFSYNTH_VAE_CHANNELS_LAST:-1}
+
     if [ "$MODE" = "fsdp2" ]; then
         export TORCH_MUSA_FSDP2_ENABLE_CE_COMM=1
         export TORCH_MUSA_FSDP2_OVERLAP_LEVEL=2
