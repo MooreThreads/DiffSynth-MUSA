@@ -338,6 +338,14 @@ def launch_training_task_patched(
 
 
 
+    # MUSA can deadlock when ZeRO-3 gradient reductions overlap parameter
+    # all-gathers on separate streams. Keep collectives on the compute stream.
+    deepspeed_plugin = getattr(accelerator.state, "deepspeed_plugin", None)
+    if IS_MUSA and deepspeed_plugin is not None and deepspeed_plugin.zero_stage == 3:
+        zero_config = deepspeed_plugin.deepspeed_config["zero_optimization"]
+        zero_config["overlap_comm"] = False
+        zero_config["stage3_prefetch_bucket_size"] = 0
+
     model, optimizer, dataloader, scheduler = accelerator.prepare(
         model, optimizer, dataloader, scheduler
     )
@@ -350,6 +358,10 @@ def launch_training_task_patched(
     # Sync pipe.device to actual device after FSDP2/DDP wrapping.
     # With --initialize_model_on_cpu, pipe.device is "cpu" but models are now on GPU.
     root_model.pipe.device = accelerator.device
+    # FSDP's master-weight upcast calls BasePipeline.to() and changes this
+    # metadata too. Keep preprocessing, noise, timesteps and targets in FP32
+    # for every backend; model_fn casts DiT inputs to the BF16 compute dtype.
+    root_model.pipe.torch_dtype = torch.float32
 
     # Hybrid checkpoint wrappers contain the actual FSDP2 modules. Prefetch APIs
     # must receive those inner FSDP modules, not the outer activation wrappers.
