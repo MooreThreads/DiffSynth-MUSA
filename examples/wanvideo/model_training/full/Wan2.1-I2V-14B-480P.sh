@@ -11,8 +11,8 @@ source "${SCRIPT_DIR}/../setup_env.sh" "${NUM_GPUS_PER_NODE}"
 # ============================================================
 # Dataset Configuration
 # ============================================================
-DATASET_NAME="/path/to/datasets/demo_video_dataset/videos"
-DATASET_META_NAME="/path/to/datasets/demo_video_dataset/metadata.csv"
+DATASET_NAME="${DATASET_NAME:-/path/to/datasets/demo_video_dataset/videos}"
+DATASET_META_NAME="${DATASET_META_NAME:-/path/to/datasets/demo_video_dataset/metadata.csv}"
 
 MODEL_DIR="${MODEL_DIR:-/path/to/models/Wan2.1-I2V-14B-480P}"
 TOKENIZER_PATH="${TOKENIZER_PATH:-${MODEL_DIR}/google/umt5-xxl/}"

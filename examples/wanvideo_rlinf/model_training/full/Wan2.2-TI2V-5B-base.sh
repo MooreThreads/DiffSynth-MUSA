@@ -29,7 +29,7 @@ source "${SCRIPT_DIR}/../setup_env.sh" "${NUM_GPUS_PER_NODE}"
 # ============================================================
 # Dataset Configuration
 # ============================================================
-DATASET_BASE_PATH="${DATASET_BASE_PATH:-/path/to/models/RLinf-Wan-LIBERO-Spatial/dataset_reorganized}"
+DATASET_BASE_PATH="${DATASET_BASE_PATH:-/path/to/datasets}"
 VAL_DATASET_BASE_PATH="${VAL_DATASET_BASE_PATH:-}"
 
 echo "=============================================="
@@ -56,7 +56,7 @@ export MASTER_PORT="${MASTER_PORT:-29500}"
 # ============================================================
 # Model paths — original Wan2.2-TI2V-5B (3 safetensor shards)
 # ============================================================
-MODEL_DIR="/path/to/models/Wan2.2-TI2V-5B"
+MODEL_DIR="${MODEL_DIR:-/path/to/models/models/Wan2.2-TI2V-5B}"
 MODEL_PATHS="[\
 [\"${MODEL_DIR}/diffusion_pytorch_model-00001-of-00003.safetensors\",\
 \"${MODEL_DIR}/diffusion_pytorch_model-00002-of-00003.safetensors\",\

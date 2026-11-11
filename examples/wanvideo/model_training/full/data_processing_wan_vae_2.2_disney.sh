@@ -11,8 +11,8 @@ source "${SCRIPT_DIR}/../setup_env.sh" "${NUM_GPUS_PER_NODE}" deepseed
 # ============================================================
 # Dataset Configuration
 # ============================================================
-DATASET_NAME="/path/to/datasets/Tom-and-Jerry-VideoGeneration-Dataset/videos"
-DATASET_META_NAME="/path/to/datasets/Tom-and-Jerry-VideoGeneration-Dataset/metadata.csv"
+DATASET_NAME="${DATASET_NAME:-/path/to/datasets/Tom-and-Jerry-VideoGeneration-Dataset/videos}"
+DATASET_META_NAME="${DATASET_META_NAME:-/path/to/datasets/Tom-and-Jerry-VideoGeneration-Dataset/metadata.csv}"
 
 # Explicit local paths, matching the checkpoint files on disk.
 MODEL_DIR="${MODEL_DIR:-/path/to/models/Wan2.2-TI2V-5B}"

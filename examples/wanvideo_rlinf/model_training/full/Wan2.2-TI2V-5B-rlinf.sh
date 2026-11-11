@@ -26,7 +26,7 @@ source "${SCRIPT_DIR}/../setup_env.sh" "${NUM_GPUS_PER_NODE}"
 # ============================================================
 # Dataset Configuration
 # ============================================================
-DATASET_BASE_PATH="${DATASET_BASE_PATH:-/path/to/models/RLinf-Wan-LIBERO-Spatial/dataset_reorganized}"
+DATASET_BASE_PATH="${DATASET_BASE_PATH:-/path/to/datasets}"
 VAL_DATASET_BASE_PATH="${VAL_DATASET_BASE_PATH:-}"
 
 echo "=============================================="
@@ -48,7 +48,7 @@ export MASTER_PORT="${MASTER_PORT:-29500}"
 # ============================================================
 # Model paths
 # ============================================================
-MODEL_DIR="/path/to/models/RLinf-Wan-LIBERO-Spatial"
+MODEL_DIR="${MODEL_DIR:-/path/to/models/models/RLinf-Wan-LIBERO-Spatial}"
 MODEL_PATHS="[\"${MODEL_DIR}/model-00001.safetensors\", \"${MODEL_DIR}/Wan2.2_VAE.pth\"]"
 
 # ============================================================

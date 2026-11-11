@@ -17,7 +17,7 @@ WORKDIR="<PROJECT_ROOT>"
 # 其余行为远程节点，通过 SSH + docker exec 启动
 NODES=(
   "<PRIMARY_NODE_IP>:::"
-  "<REMOTE_NODE_IP>:<SSH_USER>:22:diffsynth-studio"
+  "<REMOTE_NODE_IP>:<SSH_USER>:<SSH_PORT>:<CONTAINER_NAME>"
 )
 
 # ============================================================

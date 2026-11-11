@@ -873,6 +873,8 @@ def wan_parser():
                           help="Max gradient norm for clipping. None = no clipping.")
     parser.add_argument("--seed", type=int, default=42,
                           help="Random seed for reproducibility.")
+    parser.add_argument("--deterministic", action="store_true",
+                          help="Enable deterministic algorithms.")
     parser.add_argument("--reshard_grad_accumulation", default=False, action="store_true",
                           help="Use set_requires_all_reduce instead of set_requires_gradient_sync in Accelerator.no_sync (for FSDP2).")
     return parser
@@ -889,6 +891,10 @@ if __name__ == "__main__":
 
     parser = wan_parser()
     args = parser.parse_args()
+
+    if args.deterministic:
+        torch.use_deterministic_algorithms(True, warn_only=False)
+        print("[Determinism] ENABLED", flush=True)
 
     # Seed FIRST, before any random operation (model init, data loading, etc.)
     if args.seed is not None:

@@ -19,7 +19,7 @@ fi
 # ============================================================
 # Dataset Configuration
 # ============================================================
-BASE_DIR=<WORKSPACE>
+BASE_DIR="${BASE_DIR:-/path/to<WORKSPACE>}"
 DATASET_NAME="$BASE_DIR/datasets/OpenVidHD/videos"
 DATASET_META_NAME="$BASE_DIR/datasets/OpenVidHD/metadata.csv"
 

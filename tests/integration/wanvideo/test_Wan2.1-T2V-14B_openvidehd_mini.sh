@@ -21,8 +21,8 @@ source "${PROJECT_ROOT}/examples/wanvideo/model_training/setup_env.sh" "${NUM_GP
 : "${ACCELERATOR_BACKEND:=musa}"
 export CI_OUTPUT_DIR GUARD_TOL ACCELERATOR_BACKEND
 
-DATASET_NAME="/path/to/datasets/OpenVidHD/videos"
-DATASET_META_NAME="/path/to/datasets/OpenVidHD/metadata.csv"
+DATASET_NAME="${DATASET_NAME:-/path/to/datasets/OpenVidHD/videos}"
+DATASET_META_NAME="${DATASET_META_NAME:-/path/to/datasets/OpenVidHD/metadata.csv}"
 MODEL_PATH="${MODEL_PATH:-/path/to/models/Wan2.1-T2V-14B}"
 TOKENIZER_PATH="${TOKENIZER_PATH:-${MODEL_PATH}/google/umt5-xxl/}"
 export DIFFSYNTH_SKIP_DOWNLOAD=true

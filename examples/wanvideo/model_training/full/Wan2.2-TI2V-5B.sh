@@ -11,8 +11,8 @@ source "${SCRIPT_DIR}/../setup_env.sh" "${NUM_GPUS_PER_NODE}"
 # ============================================================
 # Dataset Configuration
 # ============================================================
-DATASET_NAME="/path/to/datasets/OpenVidHD/videos"
-DATASET_META_NAME="/path/to/datasets/OpenVidHD/metadata.csv"
+DATASET_NAME="${DATASET_NAME:-/path/to/datasets/OpenVidHD/videos}"
+DATASET_META_NAME="${DATASET_META_NAME:-/path/to/datasets/OpenVidHD/metadata.csv}"
 
 # Explicit local paths, matching the checkpoint files on disk.
 MODEL_DIR="${MODEL_DIR:-/path/to/models/Wan2.2-TI2V-5B}"

@@ -100,7 +100,7 @@ pipeline {
     agent none
 
     options {
-        gitLabConnection('sh-code')
+        gitLabConnection('<GITLAB_CONNECTION>')
         timestamps()
     }
 
@@ -118,7 +118,7 @@ pipeline {
             '-e MUSA_VISIBLE_DEVICES=all ' +
             '-v /path/to/datasets:/path/to/datasets:ro ' +
             '-v /path/to/models:/path/to/models:ro ' +
-            '-v /ipfs:/ipfs:ro '
+            '-v /path/to/internal_share:/path/to/internal_share:ro '
     }
 
     stages {

@@ -39,7 +39,7 @@ export AUTO_FUSED_OPS_LEVEL=0
 : "${ACCELERATOR_BACKEND:=musa}"
 export CI_OUTPUT_DIR GUARD_TOL ACCELERATOR_BACKEND
 
-DATASET_PATH="/path/to/datasets/mtwan_assets"
+DATASET_PATH="${DATASET_PATH:-/path/to/datasets}"
 DATASET_NAME="${DATASET_PATH}/relaion-art-train"
 DATASET_META_NAME="${DATASET_PATH}/relation_art_diffsynth_filtered.json"
 

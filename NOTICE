@@ -1,0 +1,59 @@
+diffsynth-musa
+Copyright (c) Moore Threads Technology Co., Ltd.
+
+This product includes software developed at Moore Threads Technology Co., Ltd.
+It is a patch package that, at import time, applies monkey-patches to the
+upstream `diffsynth` package (the PyPI distribution of DiffSynth-Studio) to add
+Moore Threads MUSA backend support. The CUDA path is left on the upstream
+`diffsynth` implementation unchanged.
+
+-------------------------------------------------------------------------------
+License of this package
+-------------------------------------------------------------------------------
+
+The original code in this package is licensed under the BSD 3-Clause License.
+See the LICENSE file at the repository root.
+
+Portions derived from PyTorch / torch_musa are also covered by the BSD
+3-Clause License (Copyright (c) PyTorch contributors / Moore Threads Technology
+Co., Ltd.).
+
+-------------------------------------------------------------------------------
+Third-party components (not distributed inside this wheel)
+-------------------------------------------------------------------------------
+
+This package declares the following as dependencies; they are installed from
+their own distributions and are NOT bundled into the wheel. Their licenses are
+acknowledged here.
+
+  * diffsynth (DiffSynth-Studio), https://github.com/modelscope/DiffSynth-Studio
+    Copyright (c) 2023 Zhongjie Duan
+    Licensed under the Apache License, Version 2.0.
+    This package modifies it at import time; the modified files are marked and
+    kept under the `diffsynth_musa/diffsynth/` tree so the derivation is clear.
+
+  * torchada, https://pypi.org/project/torchada/
+    Licensed under the MIT License. Used on the MUSA backend to transparently
+    redirect torch.cuda.* calls to torch.musa.*.
+
+  * PyTorch, https://pytorch.org/  -- BSD 3-Clause License.
+  * torch_musa (Moore Threads), BSD 3-Clause License.
+
+  * Other Python dependencies (accelerate, transformers, peft, modelscope,
+    einops, numpy, pillow, tqdm, librosa, safetensors, etc.) are installed from
+    PyPI under their respective licenses; refer to each project's own notices.
+
+-------------------------------------------------------------------------------
+Datasets and model weights
+-------------------------------------------------------------------------------
+
+The example scripts under `examples/` and `tests/` reference publicly available
+datasets (e.g. OpenVidHD) and pretrained model weights (e.g. Wan2.1 / Wan2.2).
+No dataset or model weights are redistributed with this package. Each dataset
+and model is governed by its own license and terms of use; users must obtain
+them from their official sources and comply with those terms. This NOTICE does
+not grant any rights to those datasets or models.
+
+All filesystem paths in examples are placeholders (for example
+`/path/to/datasets`, `/path/to/models`) or read from environment variables with
+neutral defaults; configure them for your own environment before running.

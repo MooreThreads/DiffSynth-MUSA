@@ -14,7 +14,7 @@ source "${SCRIPT_DIR}/../setup_env.sh" "${NUM_GPUS_PER_NODE}"
 
 export AUTO_FUSED_OPS_LEVEL=0
 
-DATASET_PATH="/path/to/datasets/mtwan_assets/"
+DATASET_PATH="${DATASET_PATH:-/path/to/datasets}"
 DATASET_NAME="${DATASET_PATH}/relaion-art-train"
 DATASET_META_NAME="${DATASET_PATH}/relation_art_diffsynth_filtered.json"
 

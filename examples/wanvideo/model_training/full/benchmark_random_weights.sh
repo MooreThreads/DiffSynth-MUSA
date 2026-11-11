@@ -36,8 +36,8 @@ source "${SCRIPT_DIR}/../setup_env.sh" "${NUM_GPUS_PER_NODE}"
 # ============================================================
 # Dataset Configuration
 # ============================================================
-DATASET_NAME="/path/to/datasets/demo_video_dataset/videos"
-DATASET_META_NAME="/path/to/datasets/demo_video_dataset/metadata.csv"
+DATASET_NAME="${DATASET_NAME:-/path/to/datasets/demo_video_dataset/videos}"
+DATASET_META_NAME="${DATASET_META_NAME:-/path/to/datasets/demo_video_dataset/metadata.csv}"
 
 # Default architecture: same as Wan2.1-T2V-14B. Override with MODEL_ARCH env var.
 MODEL_ARCH="${MODEL_ARCH:-14b}"
