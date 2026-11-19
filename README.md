@@ -36,7 +36,7 @@ The patch uses a **dual-backend adaptive** design: it automatically detects the 
 
 | 功能 | 中文说明 | English Description |
 |------|----------|---------------------|
-| CUDA-MUDA 透明转换 | 将 `torch.cuda.*` 调用自动映射为 `torch.musa.*`，无需修改业务代码 | Transparently maps `torch.cuda.*` to `torch.musa.*` calls |
+| CUDA→MUSA 透明转换 | 将 `torch.cuda.*` 调用自动映射为 `torch.musa.*`，无需修改业务代码 | Transparently maps `torch.cuda.*` to `torch.musa.*` calls |
 | 设备自动检测 | 运行时自动识别 MUSA 或 CUDA 环境，选择对应后端 | Runtime auto-detection of MUSA/CUDA backend |
 | Disk Offload 兼容 | 修复 safetensors 在非 CUDA 设备上的加载问题 | Fixes safetensors loading on non-CUDA devices |
 | FSDP2 分布式训练 | 支持 FSDP2 全分片数据并行，含 text_encoder 和 image_encoder 分片 | FSDP2 full-shard data parallel with text/image encoder sharding |
@@ -54,33 +54,50 @@ The patch uses a **dual-backend adaptive** design: it automatically detects the 
 
 | 依赖 | 版本 | 说明 |
 |------|------|------|
-| MUSA DDK (Driver) | 4.3.5-server | 摩尔线程 GPU 驱动 |
-| MUSA Toolkit | 4.3.3 | 含 mcc、mublas、mufft、murand、musolver 等库 |
-| mccl | compatible with torch_musa | 摩尔线程集合通信库 |
+| MUSA 软件栈 (driver + toolkits) | 5.3.0 | 摩尔线程 GPU 软件栈；`musa_toolkits`/`mcc`/`musa_runtime` 均为 5.3.0，DDK 驱动随宿主机安装 |
 | Python | 3.10 | / |
-| PyTorch | 2.11.0.post1 | 由 MUSA 基础镜像提供 / supplied by the MUSA base image |
-| torch_musa | 2.11.0.post1+992a118 | 由 MUSA 基础镜像提供 / supplied by the MUSA base image |
-| accelerate | 1.12.0 | `requirements.txt` |
-| DiffSynth-Studio | 2.1.0 | uv 安装 / uv install |
-| torchaudio | 2.11.0+cpu | 与 PyTorch 2.11.0 对应的 Linux CPU wheel；MUSA `torch` 为 2.11.0.post1，需在目标镜像中验证运行兼容性 |
+| PyTorch | 2.11.0.post2 | 由 MUSA 基础镜像提供 / supplied by the MUSA base image |
+| torch_musa | 2.11.0.post2 | 由 MUSA 基础镜像提供 / supplied by the MUSA base image |
+| torchvision | 0.26.0.post2 | 由 MUSA 基础镜像提供（预装环境为源码可编辑安装） |
+| torchaudio | 2.11.0+cpu | 与 PyTorch 2.11.0 对应的 Linux CPU wheel |
+| flash_attn | 2.6.3 | 由 MUSA 基础镜像提供 / supplied by the MUSA base image |
+| triton | 3.2.0 | 由 MUSA 基础镜像提供 / supplied by the MUSA base image |
+| deepspeed | 0.17.2 | 由 MUSA 基础镜像提供（镜像内为源码构建）/ image source build |
+| DiffSynth-Studio | 2.1.0 | `pyproject.toml` / `requirements.txt` 声明 |
+| torchada | 0.1.103 | cuda→musa 重定向适配层（内部包，随 `[musa]` extra 或 requirements 提供） |
+| accelerate | 1.14.0 | 预装 MUSA 环境实测 / verified in prebuilt MUSA env |
+| transformers | 5.20.2 | 预装 MUSA 环境实测 |
+| safetensors | 0.8.0 | 预装 MUSA 环境实测 |
+| einops | 0.8.2 | 预装 MUSA 环境实测 |
+| tokenizers | 0.23.3 | 预装 MUSA 环境实测 |
+| numpy | 1.23.5 | 预装 MUSA 环境实测 |
+| Pillow | 9.2.0 | 预装 MUSA 环境实测 |
+| peft | 0.21.2 | 预装 MUSA 环境实测 |
+| modelscope | 1.40.2 | 预装 MUSA 环境实测 |
+| tqdm | 4.67.3 | 预装 MUSA 环境实测 |
+| scipy | 1.15.3 | 预装 MUSA 环境实测 |
 | uv | latest | Python 包管理器 |
+
+> 注：上表 Python 依赖版本取自预装 MUSA 环境的实测值。如通过 `requirements.txt` 自行构建，最终版本以实际解析结果为准；正式发布镜像前建议将 `requirements.txt` 与此处实测版本对齐。
 
 **中文** — 已验证的 MUSA 驱动及工具链版本：
 
 | 组件 | 版本 |
 |------|------|
-| MUSA Driver (DDK) | 4.3.5-server |
-| musa_toolkits | 4.3.3 |
-| mcc (MUSA C Compiler) | 4.3.3 |
-| mublas / mublasLt (BLAS) | 1.10.3 |
-| mufft (FFT) | 1.10.3 |
-| murand (Random) | 1.1.3 |
-| musolver (Solver) | 1.4.3 |
-| musparse (Sparse) | 1.5.3 |
-| muPP (Image Processing) | 1.11.3 |
-| MUPTI (Profiling) | 1.0.3 |
-| mtjpeg (JPEG) | 1.0.2 |
-| musa_runtime | 4.3.3 |
+| musa_toolkits | 5.3.0 |
+| musa_runtime | 5.3.0 |
+| mcc (MUSA C Compiler) | 5.3.0 |
+| mublas / mublasLt (BLAS) | 1.12.0 |
+| mufft (FFT) | 1.12.0 |
+| murand (Random) | 1.3.0 |
+| musolver (Solver) | 1.8.0 |
+| musparse (Sparse) | 1.7.0 |
+| muPP (Image Processing) | 1.13.0 |
+| MUPTI (Profiling) | 1.4.0 |
+| mtjpeg (JPEG) | 1.0.5 |
+| musify | 1.3.0 |
+| mualg (Algorithm) | 1.17.2 |
+| muthrust (Thrust) | 1.17.2 |
 
 **English** — Verified MUSA driver and toolkit versions: see table above.
 
@@ -119,36 +136,80 @@ cat /usr/local/musa/version.json
 | 依赖 | 版本要求 | 说明 |
 |------|----------|------|
 | Python | >= 3.10 | / |
-| PyTorch | >= 2.7 | CUDA 版本 |
+| PyTorch | >= 2.11 | CUDA 版本 |
 | DiffSynth-Studio | 2.1.0 | uv 安装 / uv install |
 
 ---
 
 ## 4. 安装指南 / Installation Guide
 
-### 4.0 作为 Python wheel 安装 / Install as a Python wheel
+### 4.0 MUSA 基础镜像（推荐）/ MUSA Base Image (Recommended)
 
-**从当前源码构建 wheel（无需在构建机安装 GPU 运行依赖）**：在仓库根目录运行 `uv build --wheel`，构建产物位于 `dist/diffsynth_musa-0.1.0-py3-none-any.whl`。这个纯 Python wheel 不含模型、CUDA/MUSA 二进制包；修改源码或版本号后需要重新构建。构建时确保 `pyproject.toml` 和代码是同一个待交付版本。
+**中文** — 获取可用 MUSA 环境的最快方式：拉取摩尔线程 **MUSA 基础镜像**，它已包含 MUSA 软件栈（driver + toolkits）、PyTorch / torch_musa / torchvision 等 GPU 运行依赖以及 Python 3.10，并**已预装 `uv`**；但它**不包含本仓库代码**。因此进入容器后，仍需按 §4.2 的步骤 `git clone` 本仓库并用 `uv` 安装 Python 依赖（这一步同时会装上 cuda→musa 重定向适配层 `torchada`）。
+
+```bash
+# 拉取 MUSA 基础镜像（提供 torch_musa 2.11.0.post2 软件栈；请将 <your-musa-base-image> 替换为你实际可用的 MUSA 基础镜像地址）
+docker pull <your-musa-base-image>
+
+# 启动容器：挂载模型与权重目录，并暴露 GPU 与主机网络（便于容器内 git clone）
+# DS_ACCELERATOR=musa 必须设置：镜像自带的 DeepSpeed 源码版在导入时会探测 nvcc，
+# 而 torchada 会把 CUDA_HOME 指向 /usr/local/musa；不指定加速器会导致 import 失败。
+docker run -it --privileged --env MTHREADS_VISIBLE_DEVICES=all --env DS_ACCELERATOR=musa --shm-size=256g \
+  --network=host \
+  -v <your_model_path>:<your_model_path> \
+  -v <your_weight_path>:<your_weight_path> \
+  <your-musa-base-image> /bin/bash
+```
+
+> 说明：上面挂载的 `<your_model_path>` / `<your_weight_path>` 即为模型权重所在的宿主目录（例如 Wan2.1-T2V-1.3B 等），容器内外使用同一路径即可。若你的镜像已自带权重目录，可省去对应 `-v` 挂载。
+
+> **已知问题（基础镜像完整性）**：该基础镜像只提供 MUSA 软件栈与 `torch`/`torch_musa`/`torchvision`，但**未预装完整的 Python 依赖栈**。其中 `huggingface_hub` 与 `modelscope` 的摩尔线程内部构建分别依赖内部包 `httpx2` / `httpcore2` / `modelscope_hub`，这些内部包不在公开 PyPI 上，需由**可访问摩尔线程内部索引**的基础镜像提供；否则 `import diffsynth_musa` 会在导入 `huggingface_hub` / `modelscope` 时因缺少上述内部包而失败。开源场景请将 `requirements.txt` 中的内部构建替换为公开等价版本，或确保你的基础镜像已包含完整的内部依赖栈（可对照已验证可用的参考 MUSA 环境）。
+
+进入容器后，按 §4.2 完成「克隆仓库 → 安装 uv → 创建虚拟环境 → `uv pip install -r requirements.txt --no-deps`」，再运行 `examples/` 下的训练/推理脚本（将模型与数据集路径指向你挂载的实际位置）。
+
+**English** — The fastest way to get a working MUSA environment is to pull the Moore Threads **MUSA base image**, which already bundles the MUSA software stack (driver + toolkits), the GPU runtime dependencies (PyTorch / torch_musa / torchvision), Python 3.10, and **preinstalls `uv`** — but **does not include this repository's code**. Inside the container you still need to `git clone` this repository and install Python dependencies with `uv` per §4.2 (this also installs the cuda→musa adapter `torchada`).
+
+```bash
+docker pull <your-musa-base-image>
+# DS_ACCELERATOR=musa is required: the image's DeepSpeed source build probes for
+# nvcc at import time, and torchada points CUDA_HOME at /usr/local/musa; without an
+# explicit accelerator, the import fails.
+docker run -it --privileged --env MTHREADS_VISIBLE_DEVICES=all --env DS_ACCELERATOR=musa --shm-size=256g \
+  --network=host \
+  -v <your_model_path>:<your_model_path> \
+  -v <your_weight_path>:<your_weight_path> \
+  <your-musa-base-image> /bin/bash
+```
+
+> Note: `<your_model_path>` / `<your_weight_path>` are the host directories holding model weights (e.g. Wan2.1-T2V-1.3B). Mount them at the same path inside the container. If your image already bundles the weights, omit the corresponding `-v`.
+
+> **Known issue (base image completeness):** This base image only provides the MUSA software stack and `torch`/`torch_musa`/`torchvision`; it does **not** ship the full Python dependency set. The Moore Threads internal builds of `huggingface_hub` and `modelscope` depend on internal packages `httpx2` / `httpcore2` / `modelscope_hub`, which are not on public PyPI and must be provided by a base image that can reach the internal Moore Threads index. Otherwise `import diffsynth_musa` fails while importing `huggingface_hub` / `modelscope` due to the missing internal packages. For an open-source build, replace the internal builds in `requirements.txt` with public equivalents, or ensure your base image bundles the complete internal dependency stack (cf. a verified reference MUSA environment that bundles the complete internal dependency stack).
+
+Inside the container, follow §4.2 (clone the repo → install uv → create the venv → `uv pip install -r requirements.txt --no-deps`), then run the training/inference scripts under `examples/`, pointing the model and dataset paths at your mounted locations.
+
+### 4.1 作为 Python wheel 安装 / Install as a Python wheel
+
+**从当前源码构建 wheel（无需在构建机安装 GPU 运行依赖）**：在仓库根目录运行 `uv build --wheel`，构建产物位于 `dist/diffsynth_musa-2.1.0+torch.musa2.11.0.post2-py3-none-any.whl`。这个纯 Python wheel 不含模型、CUDA/MUSA 二进制包；修改源码或版本号后需要重新构建。构建时确保 `pyproject.toml` 和代码是同一个待交付版本。
 
 ```bash
 uv build --wheel
-python -m pip install --no-deps ./dist/diffsynth_musa-0.1.0-py3-none-any.whl
+python -m pip install --no-deps ./dist/diffsynth_musa-2.1.0+torch.musa2.11.0.post2-py3-none-any.whl
 ```
 
-将 `.whl` 文件交付用户后，在目标 Python 环境中安装（先按下文准备依赖）：`python -m pip install --no-deps /实际存放路径/diffsynth_musa-0.1.0-py3-none-any.whl`。如果使用普通 CUDA 环境且允许 pip 解析依赖，可去掉 `--no-deps`，但请先装好匹配的 PyTorch 栈。建议始终使用目标环境的 `python -m pip`，避免装进错误的解释器。
+将 `.whl` 文件交付客户后，在客户机器上的目标 Python 环境中安装（先按下文准备依赖）：`python -m pip install --no-deps /实际存放路径/diffsynth_musa-2.1.0+torch.musa2.11.0.post2-py3-none-any.whl`。如果使用普通 CUDA 环境且允许 pip 解析依赖，可去掉 `--no-deps`，但请先装好匹配的 PyTorch 栈。建议始终使用目标环境的 `python -m pip`，避免装进错误的解释器。
 
-Wheel 的分发名为 `diffsynth-musa`（导入名 `diffsynth_musa`），是一个**独立于官方 `diffsynth` 的包**：本包只在导入期对上游 `diffsynth` 打补丁，自身版本线从 `0.1.0` 开始，与上游 `diffsynth` 的版本号相互独立。上游版本由 `pyproject.toml` 的 `dependencies` 明确固定为 `diffsynth==2.1.0`（如需升级上游，改这里即可）。版本标签不负责安装或验证 `torch`、`torch_musa` 的二进制兼容性，仍需按目标环境预装并测试。`pyproject.toml` 声明 wheel 的依赖；`requirements.txt` 是运行示例/CI 的环境清单，不会整体加入 wheel 安装依赖。
+Wheel 的分发名为 `diffsynth-musa`（导入名 `diffsynth_musa`）。源码版本 `2.1.0+torch_musa2.11.0.post2` 中，公开段 `2.1.0` 对应上游 `diffsynth==2.1.0`，本地版本段标识目标环境的 `torch_musa 2.11.0.post2`；PEP 440 会把下划线规范化为点，因此实际 wheel 文件名及安装后的版本为 `2.1.0+torch.musa2.11.0.post2`。版本标签不负责安装或验证 `torch`、`torch_musa` 的二进制兼容性，仍需按目标环境预装并测试。含本地版本段的构建仅适合直接交付 wheel 或发布至允许本地版本的私有索引，不可上传 PyPI。`pyproject.toml` 声明 wheel 的依赖；`requirements.txt` 是运行示例/CI 的环境清单，不会整体加入 wheel 安装依赖。
 
-The distribution name is `diffsynth-musa` (imported as `diffsynth_musa`). It is a package **independent of the official `diffsynth`**: it only monkey-patches upstream `diffsynth` at import time, and its own version line starts at `0.1.0`, separate from the upstream version. The upstream release is pinned explicitly in `pyproject.toml` as `diffsynth==2.1.0` (change it there to upgrade). The version label neither installs nor validates the GPU binary stack. `pyproject.toml` declares the wheel dependencies; `requirements.txt` is the environment list for examples/CI and is not folded into the wheel dependencies.
+The distribution name is `diffsynth-musa` (imported as `diffsynth_musa`). Its source version `2.1.0+torch_musa2.11.0.post2` uses the public segment for upstream `diffsynth==2.1.0` and a local segment to label the targeted torch_musa environment. PEP 440 normalizes the underscore to a dot: the built wheel and installed version use `2.1.0+torch.musa2.11.0.post2`. This label neither installs nor validates the GPU binary stack. Local-version builds can be distributed as wheel files or through an accepting private index, but cannot be uploaded to PyPI.
 
-**从包索引安装（无需克隆仓库）**：包正式发布后可直接按版本安装；写入 `pyproject.toml` 的版本号并不等于已经发布。
+**已发布版本的安装命令（无需克隆仓库）**：以下命令仅在 `2.1.0+torch.musa2.11.0.post2` 已上传至允许本地版本的私有包索引后可用；该版本**不能上传 PyPI**（若要公开发布到 PyPI，须改用不含本地版本段的干净版本号，例如 `2.1.0`）。写入 `pyproject.toml` 的版本号并不等于已经发布。
 
 ```bash
 # 普通 CUDA 环境：先安装匹配的 torch / torchvision，再解析其余依赖
-python -m pip install "diffsynth-musa==0.1.0"
+python -m pip install "diffsynth-musa==2.1.0+torch.musa2.11.0.post2"
 
 # 预装 MUSA 环境：先按下文配齐依赖，再保留镜像中的 GPU 二进制栈
-python -m pip install --no-deps "diffsynth-musa==0.1.0"
+python -m pip install --no-deps "diffsynth-musa==2.1.0+torch.musa2.11.0.post2"
 ```
 
 **预装 MUSA 栈（推荐，沿用主环境）**：请先确保主环境中的 Python 与虚拟环境同版本，并已安装匹配的 `torch`、`torch_musa`、`torchvision`、`flash_attn`、`deepspeed` 等。若持有本仓库，以下步骤用 `requirements.txt` 配齐示例环境，然后安装**已发布的指定版本**；`--no-deps` 保留主环境二进制包，但也要求安装者自行保证包括上游 `diffsynth` 传递依赖在内的所有依赖齐全。
@@ -158,19 +219,18 @@ uv venv --python 3.10 --system-site-packages
 source .venv/bin/activate
 python -c 'import torch, torch_musa, torchvision; print(torch.__version__, torch_musa.__version__, torchvision.__version__)'
 uv pip install --no-deps -r requirements.txt --index-strategy unsafe-best-match
-python -m pip install --no-deps "diffsynth-musa==0.1.0"
+python -m pip install --no-deps "diffsynth-musa==2.1.0+torch.musa2.11.0.post2"
 python -c 'import diffsynth_musa, diffsynth; print("diffsynth-musa import OK")'
 python -m pip check
 ```
 
-尚未发布时，从仓库构建 wheel 后可改用 `python -m pip install --no-deps dist/diffsynth_musa-0.1.0-py3-none-any.whl`；`uv pip install --no-deps .` 仅用于安装当前仓库源码，不是从包索引安装指定版本。若使用私有包索引，请按组织要求配置索引地址或凭据，不要让安装器从错误的同名来源下载。
+尚未发布时，从仓库构建 wheel 后可改用 `python -m pip install --no-deps dist/diffsynth_musa-2.1.0+torch.musa2.11.0.post2-py3-none-any.whl`；`uv pip install --no-deps .` 仅用于安装当前仓库源码，不是从包索引安装指定版本。若使用私有包索引，请按组织要求配置索引地址或凭据，不要让安装器从错误的同名来源下载。
 
-`pip check` 检查元数据依赖，但不能替代 MUSA 二进制兼容性或推理/训练验证。尤其是 `torchaudio==2.11.0+cpu` 的上游依赖可能与镜像中的 `torch==2.11.0.post1` 不完全一致：安装前先检查主环境是否已有可用的 torchaudio，勿仅凭版本号覆盖原有二进制栈；若检查失败，应在目标镜像中验证兼容组合，而不是忽略失败。
+`pip check` 检查元数据依赖，但不能替代 MUSA 二进制兼容性或推理/训练验证。尤其是 `torchaudio==2.11.0+cpu` 的上游依赖可能与镜像中的 `torch==2.11.0.post2` 不完全一致：安装前先检查主环境是否已有可用的 torchaudio，勿仅凭版本号覆盖原有二进制栈；若检查失败，应在目标镜像中验证兼容组合，而不是忽略失败。
 
 **普通 CUDA 环境**：预装匹配的 `torch` / `torchvision` 后，上方未带 `--no-deps` 的版本化命令会正常解析 `diffsynth==2.1.0` 的传递依赖（其中声明了 `torch>=2.0.0` 和 `torchvision`）；它并不保证自动选到特定 CUDA/MUSA 构建。
 
-**English** — Once published, run `python -m pip install "diffsynth-musa==0.1.0"` for a CUDA environment with a matching PyTorch stack already installed. On an image with preinstalled MUSA binaries, provision all dependencies first and use `python -m pip install --no-deps "diffsynth-musa==0.1.0"` to avoid replacing that stack. Before publication, install a built wheel file instead; `uv pip install --no-deps .` installs the local source tree, not the published release.
-
+**English** — Once published to a private index that accepts local versions (not PyPI), run `python -m pip install "diffsynth-musa==2.1.0+torch.musa2.11.0.post2"` for a CUDA environment with a matching PyTorch stack already installed. On an image with preinstalled MUSA binaries, provision all dependencies first and use `python -m pip install --no-deps "diffsynth-musa==2.1.0+torch.musa2.11.0.post2"` to avoid replacing that stack. Before publication, install a built wheel file instead; `uv pip install --no-deps .` installs the local source tree, not the published release.
 
 安装后，只需在使用前先导入本包即可自动对上游 `diffsynth` 打补丁：
 
@@ -181,30 +241,18 @@ import diffsynth
 
 > 注意：wheel 只打包 `diffsynth_musa` 代码，不捆绑 `torch`、`torch_musa` 或示例文件。普通安装会根据 `pyproject.toml` 和上游 `diffsynth` 的元数据解析传递依赖（包括 `torch`、`torchvision`、`accelerate` 等）；使用 `--no-deps` 时必须预先配齐这些依赖。`torchada` 由 `requirements.txt` 提供，或在非 `--no-deps` 安装时选择 `[musa]` extra。
 
-### Base Docker Image
-
-```text
-docker run -it --privileged --name <container_name> --env MTHREADS_VISIBLE_DEVICES=all --shm-size=256g -v <your_data/model_path> <CI_IMAGE> /bin/bash
-```
-
-
-**中文** — 推荐使用以上基础镜像，已包含 MUSA DDK 4.3.5、torch_musa 2.11.0.post1 及相关依赖，无需从零构建 torch_musa。
-
-**English** — The base image above includes MUSA DDK 4.3.5, torch_musa 2.11.0.post1 and related dependencies pre-installed. No need to build torch_musa from scratch.
-
-### 4.1 完整安装（MUSA 环境）/ Full Installation (MUSA)
+### 4.2 完整安装（MUSA 环境）/ Full Installation (MUSA)
 
 ```bash
-# ========== Step 1: 构建 torch_musa（如已安装可跳过）==========
-# Step 1: Build torch_musa (skip if already installed)
-git clone <TORCH_MUSA_REPO_URL>
-cd torch_musa
-bash build.sh    # 使用 main 分支 / Use main branch
-cd ..
+# ========== Step 1: 安装 torch_musa（如已安装可跳过）==========
+# Step 1: Install torch_musa (skip if already installed)
+# torch_musa 由摩尔线程官方提供；请从官方渠道获取并安装与你环境匹配的 MUSA DDK 与 torch_musa。
+# torch_musa is provided by Moore Threads; install a MUSA DDK and torch_musa matching your
+# environment from official channels.
 
 # ========== Step 2: 克隆 MUSA Patch ==========
 # Step 2: Clone MUSA Patch
-git clone <REPOSITORY_URL>
+git clone https://github.com/<your-org>/DiffSynth-Studio-musa-patch.git
 cd DiffSynth-Studio-musa-patch
 
 # ========== Step 3: 安装 uv ==========
@@ -225,13 +273,13 @@ source .venv/bin/activate
 uv pip install --no-deps -r requirements.txt --index-strategy unsafe-best-match
 ```
 
-### 4.2 CUDA 环境安装 / CUDA Installation
+### 4.3 CUDA 环境安装 / CUDA Installation
 
 在 CUDA 环境下，patch 包同样适用（自动检测后端）。安装流程相同，跳过 `torch_musa` 构建步骤即可。
 
 ```bash
 # 克隆 MUSA Patch / Clone MUSA Patch
-git clone https://github.com/your-org/DiffSynth-Studio-musa-patch.git
+git clone https://github.com/<your-org>/DiffSynth-Studio-musa-patch.git
 cd DiffSynth-Studio-musa-patch
 
 # 安装 uv / Install uv
@@ -245,7 +293,9 @@ source .venv/bin/activate
 uv pip install --no-deps -r requirements.txt
 ```
 
-### 4.3 验证安装 / Verify Installation
+### 4.4 验证安装 / Verify Installation
+
+> 在 MUSA 基础镜像上运行前，请确保已设置 `export DS_ACCELERATOR=musa`（见 §4.0），否则 `import diffsynth_musa` 会因 DeepSpeed 在导入时探测 `nvcc` 而失败。若使用 §7.1 的 `setup_env.sh`，该变量会由脚本自动导出。
 
 ```python
 import diffsynth_musa
@@ -263,45 +313,45 @@ else:
 
 **中文**
 
-补丁通过 Python 模块导入自动生效。只需在代码顶部添加以下代码即可完成所有适配：
+补丁通过 Python 模块导入自动生效。在已安装本包（见 §4 安装，或使用预装镜像）后，只需在代码顶部直接导入即可完成所有适配：
 
 ```python
-import os, sys
-sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", ".."))
-import diffsynth_musa   # 导入即生效
+import diffsynth_musa   # 导入即生效（需先 pip install diffsynth-musa 或使用预装镜像）
 ```
 
-或者，如果当前工作目录就是项目根目录，可以直接：
-
-```python
-import diffsynth_musa
-```
+> 若你从源码仓库直接运行示例（未执行 `pip install`），则需先将项目根目录加入 `sys.path`：
+> ```python
+> import os, sys
+> sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", ".."))
+> import diffsynth_musa
+> ```
+>
 
 `diffsynth_musa/__init__.py` 执行以下操作：
 1. `patch_before_import_diffsynth()` — 在 diffsynth 导入前修补其模块
 2. 各子模块的 `apply_*()` 函数自动在导入时运行
-3. 在 MUSA 后端自动 `import torchada`（PyPI 适配包），透明地把 `torch.cuda.*` 重定向到 `torch.musa.*`，替代原先手写的 cuda→musa monkey-patch
+3. 在 MUSA 后端自动 `import torchada`（通过 requirements.txt 或 [musa] extra 提供的适配包），透明地把 `torch.cuda.*` 重定向到 `torch.musa.*`，替代原先手写的 cuda→musa monkey-patch
 
 **English**
 
-Patches are applied automatically via Python module imports. Add the following at the top of your code:
+Patches are applied automatically via Python module imports. After installing this package (see §4, or use the prebuilt image), simply import it at the top of your code:
 
 ```python
-import os, sys
-sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", ".."))
-import diffsynth_musa   # Patches applied on import
+import diffsynth_musa   # Patches applied on import (requires pip install diffsynth-musa or the prebuilt image)
 ```
 
-Or, if your working directory is already the project root:
-
-```python
-import diffsynth_musa
-```
+> If you run the examples directly from the source tree without `pip install`, add the project root to `sys.path` first:
+> ```python
+> import os, sys
+> sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", ".."))
+> import diffsynth_musa
+> ```
+>
 
 `diffsynth_musa/__init__.py` performs:
 1. `patch_before_import_diffsynth()` — Patches diffsynth modules before they're imported
 2. Each submodule's `apply_*()` function runs automatically on import
-3. On the MUSA backend, `import torchada` (PyPI adapter) transparently redirects `torch.cuda.*` to `torch.musa.*`, replacing the hand-written cuda->musa monkey-patch
+3. On the MUSA backend, `import torchada` (provided via requirements.txt or the [musa] extra) transparently redirects `torch.cuda.*` to `torch.musa.*`, replacing the hand-written cuda->musa monkey-patch
 
 ---
 
@@ -316,9 +366,8 @@ import diffsynth_musa
 The following example demonstrates video generation with Wan2.1-T2V-1.3B. The code auto-detects the GPU backend and works on both MUSA and CUDA.
 
 ```python
+import os
 import torch
-import os, sys
-sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", ".."))
 
 import diffsynth_musa
 
@@ -351,19 +400,11 @@ pipe = WanVideoPipeline.from_pretrained(
     torch_dtype=torch.bfloat16,
     device=target_device,
     model_configs=[
-        ModelConfig(model_id=model_base_path,
-                    origin_file_pattern="diffusion_pytorch_model*.safetensors",
-                    skip_download=True, **vram_config),
-        ModelConfig(model_id=model_base_path,
-                    origin_file_pattern="models_t5_umt5-xxl-enc-bf16.pth",
-                    skip_download=True, **vram_config),
-        ModelConfig(model_id=model_base_path,
-                    origin_file_pattern="Wan2.1_VAE.pth",
-                    skip_download=True, **vram_config),
+        ModelConfig(path=os.path.join(model_base_path, "diffusion_pytorch_model.safetensors"), **vram_config),
+        ModelConfig(path=os.path.join(model_base_path, "models_t5_umt5-xxl-enc-bf16.pth"), **vram_config),
+        ModelConfig(path=os.path.join(model_base_path, "Wan2.1_VAE.pth"), **vram_config),
     ],
-    tokenizer_config=ModelConfig(model_id=model_base_path,
-                                  origin_file_pattern="google/umt5-xxl/",
-                                  skip_download=True),
+    tokenizer_config=ModelConfig(path=os.path.join(model_base_path, "google/umt5-xxl/")),
     redirect_common_files=False,
     vram_limit=total_vram - 2,
 )
@@ -454,12 +495,28 @@ videos/clip1.mp4,"A puppy running","images/frame1.jpg"
 # ============================================================
 # Dataset Configuration
 # ============================================================
-DATASET_NAME="/path/to/datasets/demo_video_dataset/videos"
-DATASET_META_NAME="/path/to/datasets/demo_video_dataset/metadata.csv"
+DATASET_NAME="${DATASET_NAME:-/path/to/datasets/demo_video_dataset/videos}"
+DATASET_META_NAME="${DATASET_META_NAME:-/path/to/datasets/demo_video_dataset/metadata.csv}"
 ```
 
 - **`DATASET_NAME`**：对应启动参数 `--dataset_base_path`，即数据集的根目录。metadata.csv 中所有相对路径（如 `videos/clip1.mp4`）都基于此目录解析。
 - **`DATASET_META_NAME`**：对应启动参数 `--dataset_metadata_path`，即元数据 CSV/JSON 文件的绝对路径。
+- 两个变量都采用 `${VAR:-默认值}` 写法：**不设环境变量时用公开占位路径，设置了就用你的真实路径**。
+
+**内部开发：在自己的 ~/.bashrc 中设置路径**
+
+公开代码树不含任何内部路径。数据集 / 模型路径由每位开发者在自己的 `~/.bashrc` 中 export，脚本里的 `${VAR:-默认值}` 会自动采用这些值，无需改动仓库里的任何脚本：
+
+```bash
+# 写入 ~/.bashrc（示例：Wan2.1-T2V-14B + OpenVidHD）
+export DATASET_NAME="/workspace/datasets/OpenVidHD/videos"
+export DATASET_META_NAME="/workspace/datasets/OpenVidHD/metadata.csv"
+export MODEL_DIR="/workspace/models/Wan2.1-T2V-14B"
+# 重新登录或 source ~/.bashrc 后运行
+bash examples/wanvideo/model_training/full/Wan2.1-T2V-14B.sh
+```
+
+路径只存在于各自的 bashrc，不进 git。内部 CI 的真实路径与镜像标签放在 `.ci/s5000.env`（被 `.gitignore` 忽略，只提交到内部 GitLab，需 `git add -f`）。
 
 **推荐的目录结构** / Recommended directory structure：
 
@@ -475,24 +532,19 @@ DATASET_META_NAME="/path/to/datasets/demo_video_dataset/metadata.csv"
     └── ref2.jpg
 ```
 
-**修改数据集路径**：将脚本中的两个变量改为您自己的路径即可，例如：
+**修改数据集路径**：推荐在 `~/.bashrc` 里设置 `DATASET_NAME` / `DATASET_META_NAME`，或在启动命令前临时 export：
 
 ```bash
-DATASET_NAME="/data/my_training_data"
-DATASET_META_NAME="/data/my_training_data/metadata.csv"
+export DATASET_NAME="/data/my_training_data"
+export DATASET_META_NAME="/data/my_training_data/metadata.csv"
+bash examples/wanvideo/model_training/full/Wan2.1-T2V-1.3B.sh
 ```
 
-**配置模型路径**：训练脚本中的 `--model_id_with_origin_paths` 参数指定预训练模型文件，格式为 `模型目录:文件匹配模式`，多个文件用逗号分隔。修改为您的模型存放路径：
+**配置模型路径**：训练脚本通过 `MODEL_DIR` / `MODEL_PATH` 环境变量（同样可在 `~/.bashrc` 中设置）指定预训练模型根目录，脚本据此拼出 `--model_paths` 所需的权重文件列表，例如：
 
 ```bash
-# T2V 模型路径示例（以 Wan2.1-T2V-1.3B 为例）
---model_id_with_origin_paths "/path/to/models/Wan2.1-T2V-1.3B:diffusion_pytorch_model*.safetensors,/path/to/models/Wan2.1-T2V-1.3B:models_t5_umt5-xxl-enc-bf16.pth,/path/to/models/Wan2.1-T2V-1.3B:Wan2.1_VAE.pth"
-
-# I2V 模型需要额外加载 CLIP 图像编码器
---model_id_with_origin_paths "/path/to/models/Wan2.1-I2V-14B-480P:diffusion_pytorch_model*.safetensors,/path/to/models/Wan2.1-I2V-14B-480P:models_t5_umt5-xxl-enc-bf16.pth,/path/to/models/Wan2.1-I2V-14B-480P:Wan2.1_VAE.pth,/path/to/models/Wan2.1-I2V-14B-480P:models_clip_open-clip-xlm-roberta-large-vit-huge-14.pth"
-
-# Wan2.2 模型分 high_noise / low_noise 两个子目录
---model_id_with_origin_paths "/path/to/models/Wan2.2-T2V-A14B:high_noise_model/diffusion_pytorch_model*.safetensors,..."
+export MODEL_DIR="/path/to/models/Wan2.1-T2V-1.3B"
+# 脚本内部据此拼出 --model_paths：DiT 权重 + T5 文本编码器 + VAE
 ```
 
 **English**
@@ -503,32 +555,38 @@ Training scripts specify dataset paths through two key variables at the top of e
 # ============================================================
 # Dataset Configuration
 # ============================================================
-DATASET_NAME="/path/to/datasets/demo_video_dataset/videos"
-DATASET_META_NAME="/path/to/datasets/demo_video_dataset/metadata.csv"
+DATASET_NAME="${DATASET_NAME:-/path/to/datasets/demo_video_dataset/videos}"
+DATASET_META_NAME="${DATASET_META_NAME:-/path/to/datasets/demo_video_dataset/metadata.csv}"
 ```
 
 - **`DATASET_NAME`** → `--dataset_base_path`: The dataset root directory. All relative paths in metadata.csv (e.g. `videos/clip1.mp4`) are resolved relative to this directory.
 - **`DATASET_META_NAME`** → `--dataset_metadata_path`: The absolute path to the CSV/JSON metadata file.
+- Both use `${VAR:-default}`: the public placeholder is used only when the environment variable is unset.
 
-**To use your own dataset**, simply update these two variables in the script:
+**For internal development (set paths in your own ~/.bashrc)**
 
-```bash
-DATASET_NAME="/data/my_training_data"
-DATASET_META_NAME="/data/my_training_data/metadata.csv"
-```
-
-**Configure model paths**: The `--model_id_with_origin_paths` parameter specifies pretrained model files in the format `model_dir:file_glob_pattern`, with multiple entries separated by commas. Update to your model directory:
+The public tree contains no internal paths. Export dataset/model paths from your own `~/.bashrc`; the `${VAR:-default}` in each script picks them up — no script edits needed:
 
 ```bash
-# T2V model example (Wan2.1-T2V-1.3B)
---model_id_with_origin_paths "/path/to/models/Wan2.1-T2V-1.3B:diffusion_pytorch_model*.safetensors,/path/to/models/Wan2.1-T2V-1.3B:models_t5_umt5-xxl-enc-bf16.pth,/path/to/models/Wan2.1-T2V-1.3B:Wan2.1_VAE.pth"
-
-# I2V models require an additional CLIP image encoder
---model_id_with_origin_paths "/path/to/models/Wan2.1-I2V-14B-480P:diffusion_pytorch_model*.safetensors,...,/path/to/models/Wan2.1-I2V-14B-480P:models_clip_open-clip-xlm-roberta-large-vit-huge-14.pth"
-
-# Wan2.2 models have high_noise/low_noise sub-directories
---model_id_with_origin_paths "/path/to/models/Wan2.2-T2V-A14B:high_noise_model/diffusion_pytorch_model*.safetensors,..."
+# add to ~/.bashrc (example: Wan2.1-T2V-14B + OpenVidHD)
+export DATASET_NAME="/workspace/datasets/OpenVidHD/videos"
+export DATASET_META_NAME="/workspace/datasets/OpenVidHD/metadata.csv"
+export MODEL_DIR="/workspace/models/Wan2.1-T2V-14B"
+# re-login or source ~/.bashrc, then launch
+bash examples/wanvideo/model_training/full/Wan2.1-T2V-14B.sh
 ```
+
+Paths stay in each developer's bashrc and never enter git. Internal CI paths and the image tag live in `.ci/s5000.env` (gitignored, committed only to the internal GitLab, requires `git add -f`).
+
+**To use your own dataset**, export the variables before launching, or set them in `~/.bashrc`:
+
+```bash
+export DATASET_NAME="/data/my_training_data"
+export DATASET_META_NAME="/data/my_training_data/metadata.csv"
+bash examples/wanvideo/model_training/full/Wan2.1-T2V-1.3B.sh
+```
+
+**Configure model paths**: scripts use the `MODEL_DIR` / `MODEL_PATH` environment variables (also settable in `~/.bashrc`) as the pretrained model root, and build the `--model_paths` weight list from it (DiT weights + T5 text encoder + VAE), e.g. `export MODEL_DIR="/path/to/models/Wan2.1-T2V-1.3B"`.
 
 ### 7.4 启动训练 / Launch Training
 
@@ -548,7 +606,7 @@ bash examples/wanvideo/model_training/full/Wan2.1-T2V-1.3B.sh
 | `--height` | 480 | 视频高度 / Video height |
 | `--width` | 832 | 视频宽度 / Video width |
 | `--num_frames` | 81 | 帧数 / Number of frames |
-| `--model_id_with_origin_paths` | — | 模型路径:文件模式 / Model path:file pattern |
+| `--model_paths` | — | 模型权重文件列表（JSON 数组）/ Model weight file list (JSON array) |
 | `--learning_rate` | 1e-5 | 学习率 / Learning rate |
 | `--num_epochs` | 30 | 训练轮数 / Number of epochs |
 | `--trainable_models` | dit | 可训练模型 / Trainable models |
@@ -615,13 +673,13 @@ bash examples/wanvideo/model_training/multi_nodes_training.sh
 SCRIPT_PATH=".../full/Wan2.1-T2V-14B.sh"
 
 MASTER_PORT=58888
-WORKDIR="<PROJECT_ROOT>"
+WORKDIR="<project_root>"
 
 # 节点列表，格式: IP:SSH用户:SSH端口:容器名
 # 第一行是主节点（本地执行），后续行是远程节点（通过 SSH + docker exec）
 NODES=(
-  "<PRIMARY_NODE_IP>:::"                                    # 主节点：本地容器，SSH 字段留空
-  "<REMOTE_NODE_IP>:<SSH_USER>:<SSH_PORT>:<CONTAINER_NAME>"        # 远程节点：SSH用户:端口:容器名
+  "<MASTER_IP>:::"                                    # 主节点：本地容器，SSH 字段留空
+  "<NODE_IP>:<ssh_user>:22:<container_name>"        # 远程节点：SSH用户:端口:容器名
 )
 ```
 
@@ -629,10 +687,10 @@ NODES=(
 
 | 字段 | 主节点示例 | 远程节点示例 | 说明 |
 |------|-----------|-------------|------|
-| IP | `<PRIMARY_NODE_IP>` | `<REMOTE_NODE_IP>` | 节点间可互通的 IP |
-| SSH 用户 | （留空） | `<SSH_USER>` | 远程宿主机 SSH 用户名 |
+| IP | `<MASTER_IP>` | `<NODE_IP>` | 节点间可互通的 IP |
+| SSH 用户 | （留空） | `<ssh_user>` | 远程宿主机 SSH 用户名 |
 | SSH 端口 | （留空） | `22` | 远程宿主机 SSH 端口 |
-| 容器名 | （留空） | `diffsynth-studio` | 远程宿主机上的容器名称 |
+| 容器名 | （留空） | `<container_name>` | 远程宿主机上的容器名称 |
 
 增加更多节点只需在 `NODES` 数组中追加一行即可。
 
@@ -645,13 +703,13 @@ Edit the configuration section in `multi_nodes_training.sh`:
 SCRIPT_PATH=".../full/Wan2.1-T2V-14B.sh"
 
 MASTER_PORT=58888
-WORKDIR="<PROJECT_ROOT>"
+WORKDIR="<project_root>"
 
 # Node list, format: IP:SSH_USER:SSH_PORT:CONTAINER_NAME
 # First line = primary node (local), subsequent lines = remote nodes (via SSH + docker exec)
 NODES=(
-  "<PRIMARY_NODE_IP>:::"                                    # Primary: local container, SSH fields empty
-  "<REMOTE_NODE_IP>:<SSH_USER>:<SSH_PORT>:<CONTAINER_NAME>"        # Remote: SSH user:port:container name
+  "<MASTER_IP>:::"                                    # Primary: local container, SSH fields empty
+  "<NODE_IP>:<ssh_user>:22:<container_name>"        # Remote: SSH user:port:container name
 )
 ```
 
@@ -715,7 +773,7 @@ accelerate launch \
   --dataset_base_path /path/to/dataset \
   --dataset_metadata_path /path/to/metadata.csv \
   --height 480 --width 832 --num_frames 81 \
-  --model_id_with_origin_paths "/path/to/model:diffusion_pytorch_model*.safetensors,/path/to/model:models_t5_umt5-xxl-enc-bf16.pth,/path/to/model:Wan2.1_VAE.pth" \
+  --model_paths '["/path/to/model/diffusion_pytorch_model.safetensors","/path/to/model/models_t5_umt5-xxl-enc-bf16.pth","/path/to/model/Wan2.1_VAE.pth"]' \
   --learning_rate 1e-5 --num_epochs 30 \
   --trainable_models dit --save_steps 100 \
   --initialize_model_on_cpu \
@@ -727,10 +785,10 @@ accelerate launch \
 
 ## 许可证 / License
 
-本项目以 **BSD 3-Clause License** 发布（与 `torch_musa` 一致，Copyright © Moore Threads Technology Co., Ltd.），详见仓库根目录的 `LICENSE` 文件。第三方组件的许可声明与派生关系见根目录的 `NOTICE` 文件。
+本项目以 **BSD 3-Clause License** 发布（与 `torch_musa` 一致，Copyright © Moore Threads Technology Co., Ltd.），详见仓库根目录的 `LICENSE` 文件。
 
-本补丁在导入期对上游 [DiffSynth-Studio](https://github.com/modelscope/DiffSynth-Studio) 打 monkey-patch。上游 DiffSynth-Studio 采用 **Apache License 2.0**（Copyright © 2023 Zhongjie Duan）；MUSA 后端依赖的 `torchada` 采用 **MIT License**，`torch` / `torch_musa` 采用 BSD 3-Clause。上游许可与本项目 BSD-3-Clause 兼容；被修改的上游文件集中在 `diffsynth_musa/diffsynth/` 下以标明派生来源。本包不捆绑模型权重或数据集，`examples/` 中的公开数据集（如 OpenVidHD）与预训练模型各受其自身许可约束，需从官方来源获取并遵守相应条款。
+本补丁在兼容许可下对上游 [DiffSynth-Studio](https://github.com/modelscope/DiffSynth-Studio)（Apache License 2.0，Copyright 2023 Zhongjie Duan）进行导入期 monkey-patch。上游许可证已核对：Apache-2.0 与本项目 BSD-3-Clause 兼容；本仓库不打包上游源码，仅通过 `pyproject.toml` 声明对 `diffsynth` 的依赖，分发时各自遵守其许可证即可。
 
-**English** — This project is released under the **BSD 3-Clause License** (matching `torch_musa`, Copyright © Moore Threads Technology Co., Ltd.). See `LICENSE` at the repository root; third-party license attributions and derivation notes are in `NOTICE`.
+**English** — This project is released under the **BSD 3-Clause License** (matching `torch_musa`, Copyright © Moore Threads Technology Co., Ltd.). See the `LICENSE` file at the repository root.
 
-This patch monkey-patches upstream [DiffSynth-Studio](https://github.com/modelscope/DiffSynth-Studio) at import time. Upstream DiffSynth-Studio is licensed under the **Apache License 2.0** (Copyright © 2023 Zhongjie Duan); `torchada` (MUSA backend) is MIT-licensed, and `torch` / `torch_musa` are BSD 3-Clause. These licenses are compatible with this project's BSD-3-Clause. Modified upstream files are kept under `diffsynth_musa/diffsynth/` to make the derivation explicit. No model weights or datasets are bundled; public datasets (e.g. OpenVidHD) and pretrained models referenced in `examples/` are governed by their own licenses and must be obtained from official sources.
+This patch monkey-patches upstream [DiffSynth-Studio](https://github.com/modelscope/DiffSynth-Studio) (Apache License 2.0, Copyright 2023 Zhongjie Duan) at import time under a compatible license. Upstream license compatibility has been verified: Apache-2.0 is compatible with this project's BSD-3-Clause. This repository does not bundle upstream source code; it only declares a dependency on `diffsynth` in `pyproject.toml`, so each component's license must be honored on distribution.

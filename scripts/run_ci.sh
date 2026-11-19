@@ -12,14 +12,17 @@ export CI_OUTPUT_DIR
 : "${ACCELERATOR_BACKEND:=musa}"
 export GUARD_TOL ACCELERATOR_BACKEND
 
-# Keep container checks in the test workflow; Jenkins only owns the container.
+# The CI image has no /.venv: use the system python. Disable torch 2.13's
+# backend autoload (torch_musa has no _autoload hook) before importing torch.
 git config --global --add safe.directory "*"
-test -x /.venv/bin/python
-/.venv/bin/python -c 'import torch, torch_musa; print(f"torch={torch.__version__}, torch_musa={torch_musa.__version__}")'
-test -d /path/to/datasets
-test -d /path/to/models
+export TORCH_DEVICE_BACKEND_AUTOLOAD=0
+PYTHON="${PYTHON:-$(command -v python3)}"
+export PYTHON
+"$PYTHON" -c 'import torch; print(f"torch={torch.__version__}")'
 
-source /.venv/bin/activate
+if [[ -f /.venv/bin/activate ]]; then
+    source /.venv/bin/activate
+fi
 bash "${SCRIPT_DIR}/run_lint.sh"
 bash "${SCRIPT_DIR}/run_unit_tests.sh"
 bash "${SCRIPT_DIR}/run_guard.sh"

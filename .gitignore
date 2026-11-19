@@ -55,3 +55,6 @@ eggs/
 .venv/
 *.egg-info
 .workbuddy
+
+# Local/internal config (kept in home dir or project-local; never committed).
+.ci/

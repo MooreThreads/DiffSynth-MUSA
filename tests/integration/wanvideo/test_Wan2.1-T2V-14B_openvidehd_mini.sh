@@ -1,29 +1,23 @@
 #!/bin/bash
-# ============================================================================
-# CI guard mini-training for Wan2.1-T2V-14B (OpenVidHD)
-# ----------------------------------------------------------------------------
-# Runs the Wan2.1-T2V-14B DiT on the full OpenVidHD dataset for 100 optimizer
-# steps. The CI run keeps the training configuration small enough for a guard,
-# writes loss.csv, and does not save model checkpoints.
-#
-# Dimensions satisfy the CI constraints: 256x448 and 17 frames (= 4*4+1).
-# The same script is used in the r20 MUSA and r202 CUDA containers.
-# ============================================================================
+# CI guard: Wan2.1-T2V-14B mini-training (100 steps) + loss regression check.
+# Dimensions 256x448 / 17 frames satisfy the CI constraints. See tests/README.md.
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_ROOT="$(cd "${SCRIPT_DIR}/../../.." && pwd)"
 NUM_GPUS_PER_NODE=8
 source "${PROJECT_ROOT}/examples/wanvideo/model_training/setup_env.sh" "${NUM_GPUS_PER_NODE}"
-: "${WORKSPACE:=${PROJECT_ROOT}}"
-: "${CI_OUTPUT_DIR:=${WORKSPACE}/.ci_output}"
+: "${CI_OUTPUT_DIR:=/workspace/.ci_output}"
+: "${CI_OPENVIDHD_ROOT:=/workspace/datasets/OpenVidHD}"
+: "${CI_MODEL_T2V_14B:=/workspace/models/Wan2.1-T2V-14B}"
 : "${GUARD_TOL:=0.01}"
 : "${ACCELERATOR_BACKEND:=musa}"
-export CI_OUTPUT_DIR GUARD_TOL ACCELERATOR_BACKEND
+export CI_OUTPUT_DIR CI_OPENVIDHD_ROOT CI_MODEL_T2V_14B GUARD_TOL ACCELERATOR_BACKEND
 
-DATASET_NAME="${DATASET_NAME:-/path/to/datasets/OpenVidHD/videos}"
-DATASET_META_NAME="${DATASET_META_NAME:-/path/to/datasets/OpenVidHD/metadata.csv}"
-MODEL_PATH="${MODEL_PATH:-/path/to/models/Wan2.1-T2V-14B}"
+# Neutral in-container defaults; override with DATASET_NAME / MODEL_PATH if needed.
+DATASET_NAME="${DATASET_NAME:-${CI_OPENVIDHD_ROOT}/videos}"
+DATASET_META_NAME="${DATASET_META_NAME:-${CI_OPENVIDHD_ROOT}/metadata.csv}"
+MODEL_PATH="${MODEL_PATH:-${CI_MODEL_T2V_14B}}"
 TOKENIZER_PATH="${TOKENIZER_PATH:-${MODEL_PATH}/google/umt5-xxl/}"
 export DIFFSYNTH_SKIP_DOWNLOAD=true
 MODEL_PATHS=$(cat <<EOF
@@ -35,7 +29,7 @@ MODEL_PATHS=$(cat <<EOF
 EOF
 )
 
-OUTPUT_PATH="${CI_OUTPUT_DIR:-/ci_output}/t2v_14b_wan21"
+OUTPUT_PATH="${CI_OUTPUT_DIR}/t2v_14b_wan21"
 LOG_PATH="${OUTPUT_PATH}/train.log"
 
 if [[ -f "${PROJECT_ROOT}/.venv/bin/activate" ]]; then

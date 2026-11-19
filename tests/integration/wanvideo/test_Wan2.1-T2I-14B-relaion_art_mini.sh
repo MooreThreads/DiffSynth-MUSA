@@ -1,30 +1,8 @@
 #!/bin/bash
-# ============================================================================
-# CI guard mini-training for Wan2.1-T2I-14B (relation_art)
-# ----------------------------------------------------------------------------
-# This is the CI "prototype" of the full training script
-# (../full/Wan2.1-T2I-14B-relation_art.sh). It runs the SAME training code
-# (train.py) on the SAME full dataset, but is capped at --max_train_steps 100
-# so the run finishes fast enough to gate every MR.
-#
-# Reduced footprint (2026-10-21): batch_size=1, gradient_accumulation_steps=1,
-# height=256, width=256, max_train_steps=100. The golden it is compared against
-# is a CUDA (r202 / H20) baseline generated with these SAME train.py args; the
-# MUSA CI run is compared to it within GUARD_TOL (1%). Keep these args in
-# lockstep with the golden CSV, or regenerate the golden whenever they change.
-#
-# Design notes (see tests/README.md):
-#   * Runs in the FOREGROUND so the CI job's exit code reflects training.
-#   * Uses the image-baked venv at /.venv (NOT a project-local venv).
-#   * Writes loss.csv to $OUTPUT_PATH/logs/loss.csv (fixed path) so the
-#     regression guard can find it deterministically.
-#   * dataset/model paths point at the shared storage mounted into the CI
-#     container (/path/to/internal_share/...); override them via "$@" if needed.
-#   * Resolution/frames already satisfy CI constraints (h,w multiples of 16;
-#     num_frames = 4*n+1).
-#
-# Any extra args passed to this script are forwarded to train.py (via "$@").
-# ============================================================================
+# CI guard: Wan2.1-T2I-14B mini-training (100 steps) + loss regression check.
+# Runs train.py in the foreground; extra args are forwarded via "$@".
+# Keep train.py args in sync with the golden CSV, or regenerate the golden.
+# See tests/README.md.
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -33,17 +11,19 @@ NUM_GPUS_PER_NODE=8
 source "${PROJECT_ROOT}/examples/wanvideo/model_training/setup_env.sh" "${NUM_GPUS_PER_NODE}"
 
 export AUTO_FUSED_OPS_LEVEL=0
-: "${WORKSPACE:=${PROJECT_ROOT}}"
-: "${CI_OUTPUT_DIR:=${WORKSPACE}/.ci_output}"
+: "${CI_OUTPUT_DIR:=/workspace/.ci_output}"
+: "${CI_MTWASSETS_ROOT:=/workspace/datasets/mtwan_assets}"
+: "${CI_MODEL_T2V_14B:=/workspace/models/Wan2.1-T2V-14B}"
 : "${GUARD_TOL:=0.01}"
 : "${ACCELERATOR_BACKEND:=musa}"
-export CI_OUTPUT_DIR GUARD_TOL ACCELERATOR_BACKEND
+export CI_OUTPUT_DIR CI_MTWASSETS_ROOT CI_MODEL_T2V_14B GUARD_TOL ACCELERATOR_BACKEND
 
-DATASET_PATH="${DATASET_PATH:-/path/to/datasets}"
+# Neutral in-container defaults; override with DATASET_PATH / MODEL_PATH if needed.
+DATASET_PATH="${DATASET_PATH:-${CI_MTWASSETS_ROOT}}"
 DATASET_NAME="${DATASET_PATH}/relaion-art-train"
-DATASET_META_NAME="${DATASET_PATH}/relation_art_diffsynth_filtered.json"
+DATASET_META_NAME="${DATASET_PATH}/relaion_art_diffsynth_filtered.json"
 
-MODEL_PATH="${MODEL_PATH:-/path/to/models/Wan2.1-T2V-14B}"
+MODEL_PATH="${MODEL_PATH:-${CI_MODEL_T2V_14B}}"
 TOKENIZER_PATH="${TOKENIZER_PATH:-${MODEL_PATH}/google/umt5-xxl/}"
 export DIFFSYNTH_SKIP_DOWNLOAD=true
 MODEL_PATHS=$(cat <<EOF
@@ -55,7 +35,7 @@ MODEL_PATHS=$(cat <<EOF
 EOF
 )
 
-OUTPUT_PATH="${CI_OUTPUT_DIR:-/ci_output}/t2i_14b"
+OUTPUT_PATH="${CI_OUTPUT_DIR}/t2i_14b"
 LOG_PATH="${OUTPUT_PATH}/train.log"
 
 if [[ -f "${PROJECT_ROOT}/.venv/bin/activate" ]]; then
@@ -117,7 +97,7 @@ if [[ "${train_rc}" -ne 0 ]]; then
 fi
 
 CURRENT_CSV="${OUTPUT_PATH}/logs/loss.csv"
-GOLDEN_CSV="${PROJECT_ROOT}/tests/regression/wanvideo/golden/Wan2.1-T2I-14B-relation_art_loss_golden.csv"
+GOLDEN_CSV="${PROJECT_ROOT}/tests/regression/wanvideo/golden/Wan2.1-T2I-14B-relaion_art_loss_golden.csv"
 if [[ ! -f "${CURRENT_CSV}" ]]; then
     echo "T2I loss CSV missing: ${CURRENT_CSV}" >&2
     find "${CI_OUTPUT_DIR}" -name loss.csv -print 2>/dev/null || true

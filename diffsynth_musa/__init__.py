@@ -28,9 +28,6 @@ if IS_MUSA:
     # torch.cuda.* -> torch.musa.* (device/tensor ops, memory, sync, Stream/Event,
     # nccl->mccl, is_cuda, etc.). It replaces the hand-written cuda->musa
     # monkey-patching that used to live in patch_after_import_torch().
-    # FORCE_CUDA_AVAILABLE keeps torch.cuda.is_available() reporting the MUSA
-    # device, matching the previous behaviour and upstream CUDA-availability checks.
-    os.environ.setdefault("TORCHADA_FORCE_CUDA_AVAILABLE", "1")
     try:
         import torchada  # noqa: F401
     except ImportError:
@@ -41,13 +38,12 @@ if IS_MUSA:
         )
     # torchada does not manage these two guards; keep them for MUSA.
     os.environ["NVTE_TORCH_COMPILE"] = "0"
-    os.environ["TORCHDYNAMO_DISABLE"] = "1"
 
 
 def patch_before_import_diffsynth():
     from .diffsynth.models import wan_video_dit
     from .diffsynth.pipelines import wan_video
-    from .diffsynth.core.data import unified_dataset, relation_art_image_compat
+    from .diffsynth.core.data import unified_dataset, relaion_art_image_compat
     from .diffsynth.core import device_compat
     from .diffsynth.diffusion import runner
 

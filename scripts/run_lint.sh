@@ -4,7 +4,7 @@ set -euo pipefail
 PROJECT_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "${PROJECT_ROOT}"
 
-python -m compileall -q diffsynth_musa examples
+"${PYTHON:-python3}" -m compileall -q diffsynth_musa examples
 
 while IFS= read -r -d '' script; do
     bash -n "$script"

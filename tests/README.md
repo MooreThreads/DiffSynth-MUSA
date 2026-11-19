@@ -14,7 +14,7 @@ tests/
 ├── unit/                           # Fast tests without GPUs, models, or datasets
 ├── integration/
 │   └── wanvideo/
-│       ├── test_Wan2.1-T2I-14B-relation_art_mini.sh
+│       ├── test_Wan2.1-T2I-14B-relaion_art_mini.sh
 │       └── test_Wan2.1-T2V-14B_openvidehd_mini.sh
 ├── regression/
 │   └── wanvideo/
@@ -31,7 +31,7 @@ ci/
 Every shell test under `tests/integration/` must be named `test_*.sh`. Each entry point resolves the repository root from its own location, defines its training configuration, runs training, compares the produced loss curve to its golden baseline, writes a `guard_report.json`, and returns a nonzero status on failure. It can be invoked from any current working directory, for example:
 
 ```bash
-bash /path/to/DiffSynth-Studio-musa-patch/tests/integration/wanvideo/test_Wan2.1-T2I-14B-relation_art_mini.sh
+bash /path/to/DiffSynth-Studio-musa-patch/tests/integration/wanvideo/test_Wan2.1-T2I-14B-relaion_art_mini.sh
 ```
 
 These scripts do not source test-specific CI descriptors or common guard helpers. They still intentionally use the repository's model-training implementation (`examples/wanvideo/model_training/train.py` and `setup_env.sh`), the image's Python environment, and the configured dataset/model mounts.
@@ -62,13 +62,19 @@ python -m unittest -v tests.unit.test_compare_loss
 
 ## CI image configuration
 
-The S5000 Jenkins image tag is stored in `ci/s5000.env`, alongside the root `Jenkinsfile`. Update `CI_IMAGE` there to change the tag; Jenkins reads it before starting the container. The current configuration uses the Harbor tag form (not a digest).
+Shared storage paths (`CI_DATASET_ROOT`, `CI_MODEL_ROOT`, `CI_MTWASSETS_ROOT`, `CI_OPENVIDHD_ROOT`, `CI_MODEL_T2V_14B`) are public defaults in `ci/s5000.env`. Internal-only values (`CI_IMAGE`, connection names) come from `$HOME/.local/ci.env`, baked into the CI image. Jenkins overrides all of them via credentials at runtime.
+
+## Local paths for internal development
+
+Training dataset/model paths are set by each developer in their own `~/.bashrc` (see the repo README) — the project tree ships only public placeholders. The integration scripts resolve paths as: environment variable → `CI_*` value from `ci/s5000.env` → public placeholder.
+
+The Jenkins pipeline injects internal values via Jenkins credentials; it does not depend on any per-developer file in the repo.
 
 ## Golden baselines
 
 The reviewed baselines are stored under `tests/regression/wanvideo/golden/`:
 
-- `Wan2.1-T2I-14B-relation_art_loss_golden.csv`
+- `Wan2.1-T2I-14B-relaion_art_loss_golden.csv`
 - `Wan2.1-T2V-14B_openvidehd_loss_golden.csv`
 
 They contain the reference loss curves for the corresponding 100-step mini training runs. Jenkins must never regenerate or silently replace golden files; updates require an independent, auditable change.

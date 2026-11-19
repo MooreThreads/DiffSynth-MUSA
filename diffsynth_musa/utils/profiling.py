@@ -30,19 +30,19 @@ def maybe_enable_profiling(args, global_step):
     on_demand_profiling = int(os.getenv("KINETO_USE_DAEMON", 0))
     if on_demand_profiling == 1:
         training_job_path = os.getenv("TRAINING_JOB_PATH", "/path/to/training_job")
-        rank_pid_relation_dir = os.getenv("RANK_PID_RELATION_DIR", "rank_pid_relation_dir")
+        rank_pid_relaion_dir = os.getenv("RANK_PID_RELAION_DIR", "rank_pid_relaion_dir")
         job_id = os.getenv("MCCFLOW_JOB_ID", "default-job-id")
-        rank_full_path = "{}/{}/{}".format(training_job_path, rank_pid_relation_dir, job_id)
+        rank_full_path = "{}/{}/{}".format(training_job_path, rank_pid_relaion_dir, job_id)
         Path(rank_full_path).mkdir(parents=True, exist_ok=True)
 
-        rank_pid_relation_map = {
+        rank_pid_relaion_map = {
             "rank": rank,
             "world_size": world_size,
             "pid": os.getpid(),
         }
         rank_file = rank_full_path + "/rank" + str(rank)
         with open(rank_file, "w+") as f:
-            json.dump(rank_pid_relation_map, f)
+            json.dump(rank_pid_relaion_map, f)
     # get user defined profiler settings
     enable_profiling = int(getattr(args, "enable_profiling", False))
     # Fetch profiler-related environment settings.

@@ -6,8 +6,8 @@ from PIL import Image, ImageFile, UnidentifiedImageError
 warnings.filterwarnings("ignore", category=UserWarning, module="PIL")
 
 
-def _route_relation_art_image_by_extension(self, data: str):
-    """Route relation-art images with mislabeled ``.bmp`` suffixes to Pillow."""
+def _route_relaion_art_image_by_extension(self, data: str):
+    """Route relaion-art images with mislabeled ``.bmp`` suffixes to Pillow."""
     extension = data.rsplit(".", 1)[-1].lower()
     if extension == "bmp":
         for extensions, operator in self.operator_map:
@@ -22,7 +22,7 @@ def _route_relation_art_image_by_extension(self, data: str):
 _ORIGINAL_ROUTE_BY_EXTENSION = diffsynth.core.data.operators.RouteByExtensionName.__call__
 
 
-def _load_relation_art_image(self, data: str):
+def _load_relaion_art_image(self, data: str):
     try:
         image = Image.open(data)
         if self.convert_RGB:
@@ -36,16 +36,16 @@ def _load_relation_art_image(self, data: str):
         raise ValueError(f"Failed to load image {data}: {e}") from e
 
 
-def apply_relation_art_image_compat():
-    """Patch image loading for the relation-art dataset.
+def apply_relaion_art_image_compat():
+    """Patch image loading for the relaion-art dataset.
 
     A small number of source JPEGs are truncated by only a few bytes.  Pillow
     can still decode these images when this flag is enabled; without it every
     occurrence causes the dataset retry path to substitute a random sample.
     """
     ImageFile.LOAD_TRUNCATED_IMAGES = True
-    diffsynth.core.data.operators.LoadImage.__call__ = _load_relation_art_image
-    diffsynth.core.data.operators.RouteByExtensionName.__call__ = _route_relation_art_image_by_extension
+    diffsynth.core.data.operators.LoadImage.__call__ = _load_relaion_art_image
+    diffsynth.core.data.operators.RouteByExtensionName.__call__ = _route_relaion_art_image_by_extension
 
 
-apply_relation_art_image_compat()
+apply_relaion_art_image_compat()
