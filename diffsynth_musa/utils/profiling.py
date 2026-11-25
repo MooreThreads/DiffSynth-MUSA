@@ -20,6 +20,22 @@ try:
 except ImportError:
     _IS_MUSA = False
 
+def _configure_musa_kineto(save_dir):
+    """Keep MUSA activity records while collecting Python stacks.
+
+    MUSA 5.3.0 uses a 128 MiB device activity buffer by default. A training
+    step with ``with_stack=True`` can fill that buffer with host-side records
+    before Kineto flushes the kernel records. The config is read by Kineto
+    when the profiler starts, so set it immediately before constructing the
+    profiler and leave an explicitly supplied config untouched.
+    """
+    if not _IS_MUSA or os.getenv("KINETO_CONFIG"):
+        return
+
+    config_path = Path(save_dir) / ".kineto_musa.conf"
+    if not config_path.exists():
+        config_path.write_text("ACTIVITIES_MAX_GPU_BUFFER_SIZE_MB=1024\n")
+    os.environ["KINETO_CONFIG"] = str(config_path)
 
 @contextlib.contextmanager
 def maybe_enable_profiling(args, global_step):
@@ -68,6 +84,8 @@ def maybe_enable_profiling(args, global_step):
 
         if not os.path.exists(save_dir):
             os.makedirs(save_dir, exist_ok=True)
+
+        _configure_musa_kineto(save_dir)
 
         # warmup, active = WARMUP, 1
         wait = profile_freq - (active_steps + warmup_steps)

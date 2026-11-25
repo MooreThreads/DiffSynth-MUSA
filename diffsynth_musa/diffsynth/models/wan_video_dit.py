@@ -50,12 +50,10 @@ class RoPEQInplaceBatchNonVarlen(torch.autograd.Function):
         dy[..., split_start:split_end] = dx.transpose(0,1)
         return dy, None, None
 
+
 @torch.compiler.disable()
-def fused_rope_apply(qk, freqs, num_heads):
-    """Adapt upstream complex cis frequencies to the MUSA fused RoPE operator."""
-    # The fused operator takes interleaved raw theta angles, not complex cis.
-    angles = freqs.angle().reshape(qk.shape[1], -1)
-    freqs_all = angles.repeat_interleave(2, dim=-1).to(dtype=torch.float32)
+def fused_rope_apply(qk, freqs_all, num_heads):
+    """Apply the fused RoPE operator outside the compiled DiT block."""
     return RoPEQInplaceBatchNonVarlen.apply(
         rearrange(qk, "b s (n d) -> b s n d", n=num_heads),
         freqs_all,
@@ -63,10 +61,21 @@ def fused_rope_apply(qk, freqs, num_heads):
     ).flatten(2)
 
 
+def selfattn_forward_patched(self, x, freqs):
+    q = self.norm_q(self.q(x))
+    k = self.norm_k(self.k(x))
+    v = self.v(x)
+    angles = freqs.angle().reshape(x.shape[1], -1)
+    freqs_all = angles.repeat_interleave(2, dim=-1).to(dtype=torch.float32)
+    q = fused_rope_apply(q, freqs_all, self.num_heads)
+    k = fused_rope_apply(k, freqs_all, self.num_heads)
+    return self.o(self.attn(q, k, v))
+
+
 def apply_wan_video_dit():
     if IS_MUSA:
         # MUSA uses fused RoPE; CUDA keeps the upstream implementation unchanged.
-        diffsynth.models.wan_video_dit.rope_apply = fused_rope_apply
+        diffsynth.models.wan_video_dit.SelfAttention.forward = selfattn_forward_patched
         diffsynth.models.wan_video_dit.DiTBlock.forward = torch.compile(
             diffsynth.models.wan_video_dit.DiTBlock.forward,
             mode="default", fullgraph=False, dynamic=False,

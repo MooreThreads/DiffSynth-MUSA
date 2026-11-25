@@ -46,7 +46,6 @@ if [ ! -f "${ACCELERATE_CONFIG}" ]; then
     return 1 2>/dev/null || exit 1
 fi
 
-
 echo "env information:"
 echo -e "\033[34m  - GPU Backend: $ACCELERATOR_BACKEND\033[0m"
 echo -e "\033[34m  - Distributed Mode: $MODE\033[0m"
@@ -81,9 +80,10 @@ if [ "$ACCELERATOR_BACKEND" = "musa" ]; then
     export DIFFSYNTH_VAE_CHANNELS_LAST=${DIFFSYNTH_VAE_CHANNELS_LAST:-1}
 
     if [ "$MODE" = "fsdp2" ]; then
-        export TORCH_MUSA_FSDP2_ENABLE_CE_COMM=1
+        export TORCH_MUSA_FSDP2_COMM_TYPE=1
         export TORCH_MUSA_FSDP2_OVERLAP_LEVEL=2
         export FSDP_EXPLICIT_PREFETCH_LAYER_NUM=2
+        export TORCH_MUSA_SYMM_MEM_RS_OUTPUT_CONTROL=1
         #export ENABLE_INTRA_NODE_COMM=1
         #export TORCH_CPP_LOG_LEVEL=INFO
     fi
@@ -109,4 +109,3 @@ fi
 
 echo -e "\033[34m  - NUM_GPUS=$NUM_GPUS\033[0m"
 echo -e "\033[34m  - ACCELERATE_CONFIG=$ACCELERATE_CONFIG\033[0m"
-
