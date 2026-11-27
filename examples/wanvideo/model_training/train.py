@@ -11,10 +11,24 @@ from diffsynth_musa.utils.model_flops import (
 from diffsynth.core import UnifiedDataset
 from diffsynth.core.data.operators import LoadVideo, LoadAudio, ImageCropAndResize, ToAbsolutePath
 from diffsynth.pipelines.wan_video import WanVideoPipeline, ModelConfig
-from diffsynth.models.wan_video_dit import set_to_torch_norm
+from diffsynth.models.wan_video_dit import AttentionModule, set_to_torch_norm
 from diffsynth.diffusion import *
 
 os.environ["TOKENIZERS_PARALLELISM"] = "false"
+
+
+def set_attention_compatibility_mode(model, compatibility_mode):
+    """Set the flash-attention path for every Wan attention module."""
+    attention_module_count = 0
+    for module in model.modules():
+        if isinstance(module, AttentionModule):
+            module.compatibility_mode = compatibility_mode
+            attention_module_count += 1
+    print(
+        f"[Attention] compatibility_mode={compatibility_mode} "
+        f"({attention_module_count} AttentionModule instances)",
+        flush=True,
+    )
 
 
 def build_fsdp_plugin_from_environment():
@@ -85,6 +99,7 @@ class WanTrainingModule(DiffusionTrainingModule):
         recompute_num_layers=None,
         skip_pretrained_weights=False,
         model_arch="1.3b",
+        compatibility_mode=False,
     ):
         super().__init__()
         # Warning
@@ -225,6 +240,7 @@ class WanTrainingModule(DiffusionTrainingModule):
             self.pipe = WanVideoPipeline.from_pretrained(torch_dtype=torch.bfloat16, device=device, model_configs=model_configs, tokenizer_config=tokenizer_config, audio_processor_config=audio_processor_config)
         set_to_torch_norm([self.pipe.dit])
         self.pipe = self.split_pipeline_units(task, self.pipe, trainable_models, lora_base_model)
+        set_attention_compatibility_mode(self.pipe, compatibility_mode)
 
 
         # Training mode
@@ -855,6 +871,8 @@ def wan_parser():
                           help="Batch size per GPU. WARNING: Video training needs huge VRAM!")
     parser.add_argument("--recompute_num_layers", type=int, default=None,
                           help="Number of layers to apply gradient checkpointing (recompute). Only the first N layers will use recompute. If None, all layers use recompute.")
+    parser.add_argument("--compatibility_mode", action="store_true",
+                          help="Use the compatibility path in flash_attention.")
     parser.add_argument("--enable_hybrid_checkpoint", default=False, action="store_true",
                           help="Apply hybrid selective activation checkpointing and CPU offload to all DiT blocks.")
     parser.add_argument("--enable_profiling", default=False, action="store_true",
@@ -1012,6 +1030,7 @@ if __name__ == "__main__":
             recompute_num_layers=args.recompute_num_layers,
             skip_pretrained_weights=args.skip_pretrained_weights,
             model_arch=args.model_arch,
+            compatibility_mode=args.compatibility_mode,
         )
     finally:
         if disable_zero3_model_init:

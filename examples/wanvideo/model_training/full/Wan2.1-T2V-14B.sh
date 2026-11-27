@@ -1,5 +1,7 @@
 #!/bin/bash
 
+# run example: bash Wan2.1-T2V-14B.sh --deterministic --seed 42 --max_train_steps 50
+
 # ============================================================
 # GPU Environment (auto-detect MUSA/CUDA)
 # ============================================================
@@ -7,6 +9,14 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_ROOT="$(cd "${SCRIPT_DIR}/../../../.." && pwd)"
 NUM_GPUS_PER_NODE=8
 source "${SCRIPT_DIR}/../setup_env.sh" "${NUM_GPUS_PER_NODE}"
+
+export TORCHDYNAMO_DISABLE=0
+
+if [ "$TORCHDYNAMO_DISABLE" = "1" ]; then
+    echo -e "\033[31mTorchDynamo is disabled\033[0m"
+else
+    echo -e "\033[31mTorchDynamo is enabled\033[0m"
+fi
 
 # ============================================================
 # Dataset Configuration
@@ -31,7 +41,6 @@ DATETIME="${DATETIME:-$(date +%Y%m%d_%H%M%S)}"
 PROFILER_DIR="${SCRIPT_DIR}/profiler_result/Wan2.1-T2V-14B/${DATETIME}"
 OUTPUT_PATH="${SCRIPT_DIR}/outputs/Wan2.1-T2V-14B/${DATETIME}"
 LOG_PATH="${SCRIPT_DIR}/logs/Wan2.1-T2V-14B/${DATETIME}.log"
-
 
 echo "Training Wan2.1-T2V-14B information:"
 echo -e "\033[32m  - Base path: $DATASET_NAME\033[0m"
@@ -97,6 +106,7 @@ nohup python "${SCRIPT_DIR}/../accelerate_numa_launch.py" \
   --batch_size 1 \
   --enable_hybrid_checkpoint \
   --recompute_num_layers 40 \
+  --compatibility_mode \
   --dataset_num_workers 4 \
   "$@" > "$LOG_PATH" 2>&1 &
 

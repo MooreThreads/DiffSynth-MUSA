@@ -2,6 +2,7 @@ import diffsynth.models.wan_video_dit
 import torch
 from einops import rearrange
 from diffsynth_musa import IS_MUSA
+from diffsynth.models.wan_video_dit import flash_attention
 
 
 class RoPEQInplaceBatchNonVarlen(torch.autograd.Function):
@@ -71,6 +72,11 @@ def selfattn_forward_patched(self, x, freqs):
     k = fused_rope_apply(k, freqs_all, self.num_heads)
     return self.o(self.attn(q, k, v))
 
+def attention_forward_patch(self, q, k, v):
+    # TODO(shiyu): Submit compatibility fixes to the official DiffSynth-Studio repository
+    compatibility_mode = getattr(self, "compatibility_mode", False)
+    x = flash_attention(q=q, k=k, v=v, num_heads=self.num_heads, compatibility_mode=compatibility_mode)
+    return x
 
 def apply_wan_video_dit():
     if IS_MUSA:
@@ -80,5 +86,6 @@ def apply_wan_video_dit():
             diffsynth.models.wan_video_dit.DiTBlock.forward,
             mode="default", fullgraph=False, dynamic=False,
         )
+        diffsynth.models.wan_video_dit.AttentionModule.forward = attention_forward_patch
 
 apply_wan_video_dit()
