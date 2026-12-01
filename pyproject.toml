@@ -5,10 +5,10 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "diffsynth-musa"
 # Public segment 2.1.0 matches upstream diffsynth; the local version identifies
-# the torch_musa 2.11.0.post2 environment used for this build.
+# the torch_musa 2.13.0.post1 environment used for this build.
 # PEP 440 normalizes the underscore in the local label to a dot.
 # Local versions are for wheel files or private indexes, not PyPI uploads.
-version = "2.1.0+torch_musa2.11.0.post2"
+version = "2.1.0+torch_musa2.13.0.post1"
 description = "Moore Threads MUSA backend patches for DiffSynth Studio (import-time monkey-patches of upstream diffsynth; the CUDA path stays on upstream diffsynth unchanged)."
 readme = "README.md"
 requires-python = ">=3.10.1"
