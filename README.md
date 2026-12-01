@@ -55,30 +55,30 @@ The patch uses a **dual-backend adaptive** design: it automatically detects the 
 | 依赖 | 版本 | 说明 |
 |------|------|------|
 | MUSA 软件栈 (driver + toolkits) | 5.3.0 | 摩尔线程 GPU 软件栈；`musa_toolkits`/`mcc`/`musa_runtime` 均为 5.3.0，DDK 驱动随宿主机安装 |
-| Python | 3.10 | / |
-| PyTorch | 2.11.0.post2 | 由 MUSA 基础镜像提供 / supplied by the MUSA base image |
-| torch_musa | 2.11.0.post2 | 由 MUSA 基础镜像提供 / supplied by the MUSA base image |
-| torchvision | 0.26.0.post2 | 由 MUSA 基础镜像提供（预装环境为源码可编辑安装） |
-| torchaudio | 2.11.0+cpu | 与 PyTorch 2.11.0 对应的 Linux CPU wheel |
-| flash_attn | 2.6.3 | 由 MUSA 基础镜像提供 / supplied by the MUSA base image |
-| triton | 3.2.0 | 由 MUSA 基础镜像提供 / supplied by the MUSA base image |
-| deepspeed | 0.17.2 | 由 MUSA 基础镜像提供（镜像内为源码构建）/ image source build |
-| DiffSynth-Studio | 2.1.0 | `pyproject.toml` / `requirements.txt` 声明 |
-| torchada | 0.1.103 | cuda→musa 重定向适配层（内部包，随 `[musa]` extra 或 requirements 提供） |
-| accelerate | 1.14.0 | 预装 MUSA 环境实测 / verified in prebuilt MUSA env |
-| transformers | 5.20.2 | 预装 MUSA 环境实测 |
-| safetensors | 0.8.0 | 预装 MUSA 环境实测 |
-| einops | 0.8.2 | 预装 MUSA 环境实测 |
-| tokenizers | 0.23.3 | 预装 MUSA 环境实测 |
-| numpy | 1.23.5 | 预装 MUSA 环境实测 |
-| Pillow | 9.2.0 | 预装 MUSA 环境实测 |
-| peft | 0.21.2 | 预装 MUSA 环境实测 |
-| modelscope | 1.40.2 | 预装 MUSA 环境实测 |
-| tqdm | 4.67.3 | 预装 MUSA 环境实测 |
-| scipy | 1.15.3 | 预装 MUSA 环境实测 |
-| uv | latest | Python 包管理器 |
+| Python | 3.10.12 | 由 MUSA 训练框架镜像提供 / supplied by the MUSA base image |
+| PyTorch | 2.13.0.post1 | 由 MUSA 训练框架镜像提供 / supplied by the MUSA base image |
+| torch_musa | 2.13.0.post1 | 由 MUSA 训练框架镜像提供 / supplied by the MUSA base image |
+| torchvision | 0.28.0.post1+musa5.2.0 | 由 MUSA 训练框架镜像提供 / supplied by the MUSA base image |
+| torchaudio | 2.11.0+cpu | Linux CPU wheel，由 `requirements.txt` 安装 / installed via requirements.txt |
+| flash_attn | 2.8.3.post4 | 由 MUSA 训练框架镜像提供 / supplied by the MUSA base image |
+| triton | 3.6.0 | 由 MUSA 训练框架镜像提供 / supplied by the MUSA base image |
+| deepspeed | 0.19.3+f2f11ddb | 由 MUSA 训练框架镜像提供（源码构建）/ image source build |
+| DiffSynth-Studio | 2.1.0 | 由 `requirements.txt` / `pyproject.toml` 安装 / installed via requirements.txt |
+| torchada | 0.1.89 | cuda→musa 重定向适配层（镜像预装 0.1.89；`requirements.txt` 锁定 0.1.102） |
+| accelerate | 1.12.0 | 由 `requirements.txt` 安装 / installed via requirements.txt |
+| transformers | 5.17.0 | 由 MUSA 训练框架镜像提供 / supplied by the MUSA base image |
+| safetensors | 0.8.0 | 由 MUSA 训练框架镜像提供 / supplied by the MUSA base image |
+| einops | 0.9.0.dev0 | 由 MUSA 训练框架镜像提供 / supplied by the MUSA base image |
+| tokenizers | 0.23.2 | 由 MUSA 训练框架镜像提供 / supplied by the MUSA base image |
+| numpy | 1.23.5 | 由 MUSA 训练框架镜像提供 / supplied by the MUSA base image |
+| Pillow | 9.2.0 | 由 MUSA 训练框架镜像提供 / supplied by the MUSA base image |
+| peft | 0.18.1 | 由 `requirements.txt` 安装 / installed via requirements.txt |
+| modelscope | 1.35.0 | 由 `requirements.txt` 安装 / installed via requirements.txt |
+| tqdm | 4.70.1 | 由 MUSA 训练框架镜像提供 / supplied by the MUSA base image |
+| scipy | 1.15.3 | 由 MUSA 训练框架镜像提供 / supplied by the MUSA base image |
+| uv | 0.12.18 | Python 包管理器，由 MUSA 训练框架镜像提供 |
 
-> 注：上表 Python 依赖版本取自预装 MUSA 环境的实测值。如通过 `requirements.txt` 自行构建，最终版本以实际解析结果为准；正式发布镜像前建议将 `requirements.txt` 与此处实测版本对齐。
+> 注：上表"镜像提供"的版本取自摩尔线程 MUSA 训练框架容器 `training-framework-torch213`（基于 `musa-devel-py310:pt213_5.3.0-ph1`，torch 2.13 + MUSA 5.3.0）的实测值；标注"由 `requirements.txt` 安装"的包在该容器中未预装，需按 §4.2 另行安装。`torchada` 镜像预装 0.1.89，而 `requirements.txt` 锁定 0.1.102，按 §4.2 安装后以实际解析结果为准。如自行构建，最终版本以实际解析结果为准。
 
 **中文** — 已验证的 MUSA 驱动及工具链版本：
 
@@ -148,7 +148,7 @@ cat /usr/local/musa/version.json
 **中文** — 获取可用 MUSA 环境的最快方式：拉取摩尔线程 **MUSA 基础镜像**，它已包含 MUSA 软件栈（driver + toolkits）、PyTorch / torch_musa / torchvision 等 GPU 运行依赖以及 Python 3.10，并**已预装 `uv`**；但它**不包含本仓库代码**。因此进入容器后，仍需按 §4.2 的步骤 `git clone` 本仓库并用 `uv` 安装 Python 依赖（这一步同时会装上 cuda→musa 重定向适配层 `torchada`）。
 
 ```bash
-# 拉取 MUSA 基础镜像（提供 torch_musa 2.11.0.post2 软件栈；请将 <your-musa-base-image> 替换为你实际可用的 MUSA 基础镜像地址）
+# 拉取 MUSA 基础镜像（提供 torch / torch_musa 2.13.0.post1 软件栈；请将 <your-musa-base-image> 替换为你实际可用的 MUSA 基础镜像地址）
 docker pull <your-musa-base-image>
 
 # 启动容器：挂载模型与权重目录，并暴露 GPU 与主机网络（便于容器内 git clone）
@@ -226,7 +226,7 @@ python -m pip check
 
 尚未发布时，从仓库构建 wheel 后可改用 `python -m pip install --no-deps dist/diffsynth_musa-2.1.0+torch.musa2.11.0.post2-py3-none-any.whl`；`uv pip install --no-deps .` 仅用于安装当前仓库源码，不是从包索引安装指定版本。若使用私有包索引，请按组织要求配置索引地址或凭据，不要让安装器从错误的同名来源下载。
 
-`pip check` 检查元数据依赖，但不能替代 MUSA 二进制兼容性或推理/训练验证。尤其是 `torchaudio==2.11.0+cpu` 的上游依赖可能与镜像中的 `torch==2.11.0.post2` 不完全一致：安装前先检查主环境是否已有可用的 torchaudio，勿仅凭版本号覆盖原有二进制栈；若检查失败，应在目标镜像中验证兼容组合，而不是忽略失败。
+`pip check` 检查元数据依赖，但不能替代 MUSA 二进制兼容性或推理/训练验证。尤其是 `torchaudio==2.11.0+cpu` 的上游依赖可能与镜像中的 `torch==2.13.0.post1` 不完全一致：安装前先检查主环境是否已有可用的 torchaudio，勿仅凭版本号覆盖原有二进制栈；若检查失败，应在目标镜像中验证兼容组合，而不是忽略失败。
 
 **普通 CUDA 环境**：预装匹配的 `torch` / `torchvision` 后，上方未带 `--no-deps` 的版本化命令会正常解析 `diffsynth==2.1.0` 的传递依赖（其中声明了 `torch>=2.0.0` 和 `torchvision`）；它并不保证自动选到特定 CUDA/MUSA 构建。
 
@@ -252,8 +252,8 @@ import diffsynth
 
 # ========== Step 2: 克隆 MUSA Patch ==========
 # Step 2: Clone MUSA Patch
-git clone https://github.com/<your-org>/DiffSynth-Studio-musa-patch.git
-cd DiffSynth-Studio-musa-patch
+git clone https://github.com/MooreThreads/DiffSynth-MUSA.git
+cd DiffSynth-MUSA
 
 # ========== Step 3: 安装 uv ==========
 # Step 3: Install uv
@@ -279,8 +279,8 @@ uv pip install --no-deps -r requirements.txt --index-strategy unsafe-best-match
 
 ```bash
 # 克隆 MUSA Patch / Clone MUSA Patch
-git clone https://github.com/<your-org>/DiffSynth-Studio-musa-patch.git
-cd DiffSynth-Studio-musa-patch
+git clone https://github.com/MooreThreads/DiffSynth-MUSA.git
+cd DiffSynth-MUSA
 
 # 安装 uv / Install uv
 curl -LsSf https://astral.sh/uv/install.sh | sh
@@ -785,10 +785,10 @@ accelerate launch \
 
 ## 许可证 / License
 
-本项目以 **BSD 3-Clause License** 发布（与 `torch_musa` 一致，Copyright © Moore Threads Technology Co., Ltd.），详见仓库根目录的 `LICENSE` 文件。
+本项目以 **BSD 3-Clause License** 发布（Copyright © 2026 Moore Threads Technology Co., Ltd.），详见仓库根目录的 `LICENSE` 文件。项目使用的第三方依赖（DiffSynth-Studio、PyTorch、torch_musa）的版权与许可证全文，见仓库根目录的 `ThirdPartyNotices.txt`。
 
-本补丁在兼容许可下对上游 [DiffSynth-Studio](https://github.com/modelscope/DiffSynth-Studio)（Apache License 2.0，Copyright 2023 Zhongjie Duan）进行导入期 monkey-patch。上游许可证已核对：Apache-2.0 与本项目 BSD-3-Clause 兼容；本仓库不打包上游源码，仅通过 `pyproject.toml` 声明对 `diffsynth` 的依赖，分发时各自遵守其许可证即可。
+本补丁在兼容许可下对上游 [DiffSynth-Studio](https://github.com/modelscope/DiffSynth-Studio)（Apache License 2.0，Copyright 2023 Zhongjie Duan）进行导入期 monkey-patch。上游许可证已核对：Apache-2.0 与本项目 BSD-3-Clause 兼容；本仓库不打包上游源码，仅通过 `pyproject.toml` 声明对 `diffsynth` 的依赖，分发时各自遵守其许可证即可。模型权重不包含在本仓库中，用户需自行获取并遵守相应模型的许可证。
 
-**English** — This project is released under the **BSD 3-Clause License** (matching `torch_musa`, Copyright © Moore Threads Technology Co., Ltd.). See the `LICENSE` file at the repository root.
+**English** — This project is released under the **BSD 3-Clause License** (Copyright © 2026 Moore Threads Technology Co., Ltd.). See the `LICENSE` file at the repository root. Attribution and full license texts for the third-party dependencies (DiffSynth-Studio, PyTorch, torch_musa) are provided in `ThirdPartyNotices.txt` at the repository root.
 
-This patch monkey-patches upstream [DiffSynth-Studio](https://github.com/modelscope/DiffSynth-Studio) (Apache License 2.0, Copyright 2023 Zhongjie Duan) at import time under a compatible license. Upstream license compatibility has been verified: Apache-2.0 is compatible with this project's BSD-3-Clause. This repository does not bundle upstream source code; it only declares a dependency on `diffsynth` in `pyproject.toml`, so each component's license must be honored on distribution.
+This patch monkey-patches upstream [DiffSynth-Studio](https://github.com/modelscope/DiffSynth-Studio) (Apache License 2.0, Copyright 2023 Zhongjie Duan) at import time under a compatible license. Upstream license compatibility has been verified: Apache-2.0 is compatible with this project's BSD-3-Clause. This repository does not bundle upstream source code; it only declares a dependency on `diffsynth` in `pyproject.toml`, so each component's license must be honored on distribution. Model weights are not included in this repository; users must obtain them separately and comply with the applicable model licenses.
