@@ -1,6 +1,6 @@
-# DiffSynth-Studio MUSA Patch 使用文档
+# DiffSynth-MUSA 使用文档
 
-DiffSynth-Studio MUSA Patch User Documentation
+DiffSynth-MUSA User Documentation
 
 ---
 
@@ -20,13 +20,13 @@ DiffSynth-Studio MUSA Patch User Documentation
 
 **中文**
 
-DiffSynth-Studio MUSA Patch 是为 DiffSynth-Studio 扩散模型引擎开发的摩尔线程（Moore Threads）GPU 适配补丁。它使 DiffSynth-Studio 能够在摩尔线程 MUSA 架构的 GPU 上高效运行视频生成和训练任务，同时保持与 NVIDIA CUDA 环境的完全兼容。
+DiffSynth-MUSA 是为 DiffSynth-Studio 扩散模型引擎开发的摩尔线程（Moore Threads）GPU 适配补丁。它使 DiffSynth-Studio 能够在摩尔线程 MUSA 架构的 GPU 上高效运行视频生成和训练任务，同时保持与 NVIDIA CUDA 环境的完全兼容。
 
 该补丁采用**双后端自适应**设计：导入时自动检测当前 GPU 类型（MUSA 或 CUDA），并透明切换底层设备调用，用户代码无需任何修改即可在两种硬件上运行。
 
 **English**
 
-DiffSynth-Studio MUSA Patch is a Moore Threads GPU adaptation patch for the DiffSynth-Studio diffusion model engine. It enables DiffSynth-Studio to efficiently run video generation and training tasks on Moore Threads MUSA-architecture GPUs while maintaining full compatibility with NVIDIA CUDA environments.
+DiffSynth-MUSA is a Moore Threads GPU adaptation patch for the DiffSynth-Studio diffusion model engine. It enables DiffSynth-Studio to efficiently run video generation and training tasks on Moore Threads MUSA-architecture GPUs while maintaining full compatibility with NVIDIA CUDA environments.
 
 The patch uses a **dual-backend adaptive** design: it automatically detects the current GPU type (MUSA or CUDA) at import time and transparently switches underlying device calls. User code runs unmodified on both hardware platforms.
 
