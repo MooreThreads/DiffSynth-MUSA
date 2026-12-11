@@ -6,7 +6,9 @@
 //   Those values live in .ci/s5000.env (GitLab-only, force-added, never on
 //   GitHub) and are sourced by this pipeline at runtime. Container paths are
 //   the neutral /workspace/... names, also hardcoded in the test scripts.
-//   No Jenkins credentials are required.
+//   The only credential reference below is a Jenkins credential ID (a name,
+//   not a secret); the token itself is injected by Jenkins at runtime and
+//   never appears in this file.
 
 def runInCiContainer(String image, String runArgs) {
     docker.image(image).inside(runArgs) {
@@ -94,14 +96,58 @@ def String buildGuardSummary(boolean failed) {
     return renderGuardComment(failed, t2i, t2v, consoleUrl, artifactUrl)
 }
 
+// Publish the build result back to GitLab as a commit status. Without this,
+// the MR widget waits forever for a status that never arrives. Uses the
+// dedicated project access token credential (Secret text); the token value is
+// injected by Jenkins and never appears here. Host/project are derived from
+// GIT_URL so this file stays free of internal hosts and project IDs.
+def publishGitLabStatus(String state, String description) {
+    def gitUrl = env.GIT_URL ?: ''
+    def sha = env.GIT_COMMIT ?: ''
+    if (!gitUrl || !sha) {
+        echo "Skip GitLab commit status: GIT_URL or GIT_COMMIT unavailable"
+        return
+    }
+    def host = gitUrl.replaceFirst('^https?://', '').split('/')[0]
+    def proj = gitUrl.replaceFirst('^https?://[^/]+/', '').replaceFirst('\\.git$', '')
+    // GitLab accepts a URL-encoded path as :id; only "/" needs escaping here.
+    def encodedProj = proj.replace('/', '%2F')
+    def targetUrl = (env.BUILD_URL ?: '') + 'console'
+    withCredentials([string(
+        credentialsId: 'diffsynth-gitlab-status',
+        variable: 'GL_TOKEN'
+    )]) {
+        withEnv([
+            "GL_HOST=${host}",
+            "GL_PROJECT=${encodedProj}",
+            "GL_SHA=${sha}",
+            "GL_STATE=${state}",
+            "GL_DESC=${description}",
+            "GL_TARGET_URL=${targetUrl}"
+        ]) {
+            sh '''
+                if [ -z "${BASH_VERSION:-}" ]; then exec bash -euxo pipefail "$0" "$@"; fi
+set -euo pipefail
+                http=$(curl -sS -o /tmp/gl_status_resp.txt -w '%{http_code}' -X POST -H "PRIVATE-TOKEN: ${GL_TOKEN}" --data-urlencode "state=${GL_STATE}" --data-urlencode "name=jenkins/s5000-guard" --data-urlencode "target_url=${GL_TARGET_URL}" --data-urlencode "description=${GL_DESC}" "https://${GL_HOST}/api/v4/projects/${GL_PROJECT}/statuses/${GL_SHA}" || echo 000)
+                echo "GitLab commit status API HTTP ${http}"
+                cat /tmp/gl_status_resp.txt || true
+                case "$http" in
+                  200|201) echo "GitLab commit status published: ${GL_STATE}" ;;
+                  *) echo "WARNING: GitLab commit status publish failed (HTTP ${http}); verify token scope" >&2 ;;
+                esac
+            '''
+        }
+    }
+}
+
 pipeline {
     agent none
 
     options {
         timestamps()
-        // NOTE: gitLabConnection() is intentionally absent. A connection name
-        // is internal configuration; build status is published by the GitLab
-        // webhook / Multibranch integration, not by a hardcoded pipeline call.
+        // No gitLabConnection(): commit status is published through the GitLab
+        // REST API by publishGitLabStatus(), using a folder-scoped credential.
+        // A webhook only triggers builds; it does not report results back.
     }
 
     environment {
@@ -149,8 +195,17 @@ pipeline {
 
                         // Validate host sources before Docker can auto-create an
                         // empty directory for a misspelled bind-mount source.
-                        sh "test -d '${hostDataset}' && test -n \"\\$(ls -A '${hostDataset}' 2>/dev/null)\""
-                        sh "test -d '${hostModel}' && test -n \"\\$(ls -A '${hostModel}' 2>/dev/null)\""
+                        withEnv(["CI_HOST_DATASET_ROOT=${hostDataset}", "CI_HOST_MODEL_ROOT=${hostModel}"]) {
+                            sh '''
+                                set -eu
+                                for root in "$CI_HOST_DATASET_ROOT" "$CI_HOST_MODEL_ROOT"; do
+                                    if ! test -d "$root" || ! test -n "$(ls -A "$root" 2>/dev/null)"; then
+                                        echo "CI host mount source is missing or empty: $root" >&2
+                                        exit 1
+                                    fi
+                                done
+                            '''
+                        }
 
                         // Host sources -> neutral container targets. The test
                         // scripts already default their CI_* paths to these
@@ -182,6 +237,21 @@ pipeline {
                 failure {
                     echo buildGuardSummary(true)
                 }
+            }
+        }
+    }
+
+    // Pipeline-level post so the GitLab MR status is resolved even when the
+    // build fails before the guard stage (checkout, agent allocation, etc.).
+    post {
+        success {
+            node('s5000-training-framework') {
+                publishGitLabStatus('success', 'S5000 accuracy guard passed')
+            }
+        }
+        failure {
+            node('s5000-training-framework') {
+                publishGitLabStatus('failed', 'S5000 accuracy guard failed - see console')
             }
         }
     }
