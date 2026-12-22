@@ -8,6 +8,15 @@
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_ROOT="$(cd "${SCRIPT_DIR}/../../../.." && pwd)"
 NUM_GPUS_PER_NODE=8
+CP_SIZE="${CP_SIZE:-1}"
+case "$CP_SIZE" in
+  1|2|4|8) DP_SHARD_SIZE=$((NUM_GPUS_PER_NODE / CP_SIZE)) ;;
+  *) echo "CP_SIZE must be 1, 2, 4 or 8" >&2; exit 1 ;;
+esac
+if (( ${NNODES:-1} > 1 && DP_SHARD_SIZE == 1 )); then
+  echo "Accelerate requires DP_SHARD_SIZE > 1 for multi-node CP" >&2
+  exit 1
+fi
 source "${SCRIPT_DIR}/../setup_env.sh" "${NUM_GPUS_PER_NODE}"
 
 export TORCHDYNAMO_DISABLE=0
@@ -43,6 +52,7 @@ OUTPUT_PATH="${SCRIPT_DIR}/outputs/Wan2.1-T2V-14B/${DATETIME}"
 LOG_PATH="${SCRIPT_DIR}/logs/Wan2.1-T2V-14B/${DATETIME}.log"
 
 echo "Training Wan2.1-T2V-14B information:"
+echo -e "\033[32m  - CP_SIZE=$CP_SIZE, DP_SHARD_SIZE=$DP_SHARD_SIZE\033[0m"
 echo -e "\033[32m  - Base path: $DATASET_NAME\033[0m"
 echo -e "\033[32m  - Metadata: $DATASET_META_NAME\033[0m"
 echo -e "\033[32m  - Model: $MODEL_DIR\033[0m"
@@ -84,7 +94,8 @@ nohup python "${SCRIPT_DIR}/../accelerate_numa_launch.py" \
   --main_process_port "${MASTER_PORT}" \
   --mixed_precision="bf16" \
   --parallelism_config_dp_replicate_size "${NNODES}" \
-  --parallelism_config_dp_shard_size "${NUM_GPUS_PER_NODE}" \
+  --parallelism_config_dp_shard_size "${DP_SHARD_SIZE}" \
+  --parallelism_config_cp_size "${CP_SIZE}" \
   "${PROJECT_ROOT}/examples/wanvideo/model_training/train.py" \
   --dataset_base_path "$DATASET_NAME" \
   --dataset_metadata_path "$DATASET_META_NAME" \

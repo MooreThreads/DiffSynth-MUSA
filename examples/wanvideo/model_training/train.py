@@ -17,6 +17,20 @@ from diffsynth.diffusion import *
 os.environ["TOKENIZERS_PARALLELISM"] = "false"
 
 
+def get_wan_layers(model):
+    """Select the Wan T2V blocks, self-attention kernels and output projection."""
+    if (model.task not in {"sft", "sft:train"} or model.extra_inputs
+            or getattr(model.pipe, "use_unified_sequence_parallel", False)):
+        raise ValueError("Wan CP requires plain T2V SFT without conditioning adapters or USP")
+    dit = model.pipe.dit
+    if any(getattr(dit, flag, False) for flag in (
+        "has_image_input", "seperated_timestep",
+        "wantodance_enable_global", "wantodance_enable_music_inject", "wantodance_enable_unimodel",
+    )):
+        raise NotImplementedError("Context parallel currently supports plain Wan T2V only")
+    return dit.blocks, [block.self_attn.attn for block in dit.blocks], dit.head
+
+
 def set_attention_compatibility_mode(model, compatibility_mode):
     """Set the flash-attention path for every Wan attention module."""
     attention_module_count = 0
@@ -1035,6 +1049,9 @@ if __name__ == "__main__":
     finally:
         if disable_zero3_model_init:
             deepspeed_plugin.set_deepspeed_weakref()
+
+    diffsynth_musa.apply_ulysses(model, accelerator, get_wan_layers)
+
     model_logger = ModelLogger(
         os.path.join(args.output_path, "models"),
         remove_prefix_in_ckpt=args.remove_prefix_in_ckpt,
