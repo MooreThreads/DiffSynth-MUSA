@@ -50,3 +50,5 @@ def patch_before_import_diffsynth():
 
 # Apply patch
 patch_before_import_diffsynth()
+
+from .context_parallel import apply_ulysses

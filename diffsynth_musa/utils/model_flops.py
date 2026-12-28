@@ -8,6 +8,8 @@ from math import prod
 
 from torch import nn
 
+from diffsynth_musa.context_parallel.ulysses import get_ulysses_size
+
 # Just for s5000: According to the actual number of MP
 BF16_PEAK_TFLOPS_PER_DEVICE = 500.0 * 60 / 64
 
@@ -23,10 +25,13 @@ def wan_dit_flops(
 ):
     """Return Wan DiT forward/backward FLOPs for one micro-step on one device."""
 
+    # Local tokens attend to the full padded sequence. Text K/V stay replicated.
+    cp_size = get_ulysses_size()
+    sequence_length = (sequence_length + cp_size - 1) // cp_size
     flops_per_layer = (
         12 * batch_size * sequence_length * hidden_size * hidden_size
         + 4 * batch_size * context_length * hidden_size * hidden_size
-        + 4 * batch_size * sequence_length * sequence_length * hidden_size
+        + 4 * batch_size * sequence_length * sequence_length * cp_size * hidden_size
         + 4 * batch_size * sequence_length * context_length * hidden_size
         + 4 * batch_size * sequence_length * ffn_dim * hidden_size
     )
